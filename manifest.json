@@ -1,0 +1,9 @@
+{
+  "name": "KanjiGPT",
+  "short_name": "KanjiGPT",
+  "description": "Personalized WaniKani mnemonics (BYOK)",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#16161e",
+  "theme_color": "#1e1e2e"
+}

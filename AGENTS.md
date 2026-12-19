@@ -1,0 +1,15 @@
+# KanjiGPT
+
+Backendless BYOK PWA for personalized WaniKani mnemonics.
+See [`doc/2026-12-19_idea.md`](doc/2026-12-19_idea.md) and [`doc/architecture.md`](doc/architecture.md).
+
+## Tooling
+
+- `npm run lint` — Biome lint & format check.
+- `npm test` — Playwright E2E suite (mocked APIs).
+- **Playwright logs:** Failing tests print browser `console`, `pageerror`, failed HTTP responses, and `window.__debugLog()` to stdout and write screenshots/traces to `test-results/` (`npx playwright show-trace test-results/<dir>/trace.zip`).
+
+## Behavior
+
+- A question is not a call to action — answer it instead of blindly starting to implement.
+- Ask only 1 question at a time; an ignored question is never a "yes".
