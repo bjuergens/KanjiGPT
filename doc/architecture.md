@@ -9,6 +9,7 @@ Lean, backendless BYOK PWA on GitHub Pages (from [`2026-12-19_idea.md`](./2026-1
 - **UI:** Plain JS ES modules + Preact & `htm` (via CDN initially) + Plain Modern CSS (`styles.css`).
 - **Storage:** `localStorage` for keys/settings/personal context; `IndexedDB` for WaniKani & AniList caches.
 - **Dev tooling:** Biome (`npm run lint`) + Playwright E2E (`npm test`, mocked APIs).
+- **Debugging:** In-memory ring buffer (`window.__debugLog()`) with key-redacted "Copy Debug Log" button; Playwright captures `console`, `pageerror`, failed responses, and failure screenshots/traces under `test-results/`.
 
 ## Folder Layout
 
