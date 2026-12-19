@@ -1,0 +1,54 @@
+{
+  "skills": {
+    "brainstorm": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "595611ffdea837e4c1f18719ae2cd9163211087a29d8d2074afdf4ca7c52eeaa",
+      "skillPath": "plugins/general/skills/brainstorm/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "handover": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "3b6b5e6a7aacd0cde7d6fd0970ff2978d17844d23757336698727075c6800cf1",
+      "skillPath": "plugins/code/skills/handover/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "judge": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "175c8f0fde3a5f68511c4937e92735b5309176a1714b2d3652285c3279f8c5dd",
+      "skillPath": "plugins/general/skills/judge/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "orchestrate": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "d282f561e5900170d30525233c3e41ee55fe25b7cff372a36f64c6584ff0e208",
+      "skillPath": "plugins/code/skills/orchestrate/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "review-agent-instructions": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "4526b224fae7ee2b94f9f9e7cbb225bf96d71303134a8cdc6195dd0fa4d419b2",
+      "skillPath": "plugins/code/skills/review-agent-instructions/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "review-lens": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "403f046e5d0f71897111a249953550d2cc60c6a4cc39b8bb06913c6e519c1cd7",
+      "skillPath": "plugins/code/skills/review-lens/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    },
+    "setup": {
+      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
+      "computedHash": "e7907416c3863efb7a30ff6bb721dd2903e3bec96e397fd650500549183136a6",
+      "skillPath": "plugins/code/skills/setup/SKILL.md",
+      "source": "bjuergens/aitools",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
