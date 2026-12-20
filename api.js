@@ -2,6 +2,22 @@ import { debugLog } from "./storage.js";
 
 const WK_BASE = "https://api.wanikani.com/v2";
 const ANILIST_URL = "https://graphql.anilist.co";
+const JIKAN_BASE = "https://api.jikan.moe/v4";
+
+function stripWkMarkup(text) {
+  return text
+    ? String(text)
+        .replace(/<\/?[a-z_]+>/gi, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+}
+
+function sleep(ms) {
+  return ms > 0
+    ? new Promise((resolve) => setTimeout(resolve, ms))
+    : Promise.resolve();
+}
 
 async function wkRequest(path, token, { method = "GET", body } = {}) {
   const url = path.startsWith("http") ? path : `${WK_BASE}${path}`;
@@ -122,6 +138,10 @@ export async function fetchWaniKaniQueue(token) {
         meanings,
         readings,
         components,
+        meaningMnemonic: stripWkMarkup(s.data.meaning_mnemonic || ""),
+        readingMnemonic: stripWkMarkup(s.data.reading_mnemonic || ""),
+        meaningHint: stripWkMarkup(s.data.meaning_hint || ""),
+        readingHint: stripWkMarkup(s.data.reading_hint || ""),
         srsStage: a.data.srs_stage,
         percentageCorrect,
         meaningIncorrect,
@@ -141,18 +161,31 @@ export async function fetchWaniKaniQueue(token) {
 export async function saveStudyMaterial(
   token,
   subjectId,
-  existingId,
-  { meaningNote, readingNote },
+  _existingId,
+  { meaningNote, readingNote } = {},
 ) {
-  const payload = {
-    study_material: {
-      ...(existingId ? {} : { subject_id: subjectId }),
-      meaning_note: meaningNote,
-      reading_note: readingNote,
-    },
+  if (meaningNote === undefined && readingNote === undefined) {
+    throw new Error(
+      "At least one of meaningNote or readingNote must be provided.",
+    );
+  }
+
+  const existingRes = await wkRequest(
+    `/study_materials?subject_ids=${subjectId}`,
+    token,
+  );
+  const existingRecord = existingRes.data?.[0] || null;
+  const resolvedId = existingRecord?.id ?? null;
+
+  const studyMaterial = {
+    ...(resolvedId ? {} : { subject_id: subjectId }),
+    ...(meaningNote !== undefined ? { meaning_note: meaningNote } : {}),
+    ...(readingNote !== undefined ? { reading_note: readingNote } : {}),
   };
-  const json = existingId
-    ? await wkRequest(`/study_materials/${existingId}`, token, {
+
+  const payload = { study_material: studyMaterial };
+  const json = resolvedId
+    ? await wkRequest(`/study_materials/${resolvedId}`, token, {
         method: "PUT",
         body: payload,
       })
@@ -160,31 +193,30 @@ export async function saveStudyMaterial(
         method: "POST",
         body: payload,
       });
+
   return {
     id: json.id,
-    meaningNote: json.data?.meaning_note ?? meaningNote,
-    readingNote: json.data?.reading_note ?? readingNote,
+    meaningNote:
+      json.data?.meaning_note ??
+      (meaningNote !== undefined
+        ? meaningNote
+        : (existingRecord?.data?.meaning_note ?? "")),
+    readingNote:
+      json.data?.reading_note ??
+      (readingNote !== undefined
+        ? readingNote
+        : (existingRecord?.data?.reading_note ?? "")),
   };
 }
 
-export async function fetchAniListTitles(userName) {
-  const query = `
-    query ($userName: String) {
-      anime: MediaListCollection(userName: $userName, type: ANIME, status_in: [COMPLETED, CURRENT]) {
-        lists { entries { media { title { romaji native english } } } }
-      }
-      manga: MediaListCollection(userName: $userName, type: MANGA, status_in: [COMPLETED, CURRENT]) {
-        lists { entries { media { title { romaji native english } } } }
-      }
-    }
-  `;
+async function aniListGraphQL(query, variables, label = "POST graphql") {
   const t0 = performance.now();
   const res = await fetch(ANILIST_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ query, variables: { userName } }),
+    body: JSON.stringify({ query, variables }),
   });
-  debugLog("anilist", "POST graphql", {
+  debugLog("anilist", label, {
     status: res.status,
     ms: Math.round(performance.now() - t0),
   });
@@ -194,16 +226,206 @@ export async function fetchAniListTitles(userName) {
       `AniList error: ${json.errors?.[0]?.message || res.statusText}`,
     );
   }
-  const collect = (col) =>
-    (col?.lists || []).flatMap((l) =>
-      (l.entries || []).map((e) => {
-        const t = e.media?.title || {};
-        return [t.native, t.romaji, t.english].filter(Boolean).join(" / ");
-      }),
-    );
-  return [
-    ...new Set([...collect(json.data?.anime), ...collect(json.data?.manga)]),
-  ];
+  return json;
+}
+
+export async function fetchAniListMediaList(userName, existingMedia = []) {
+  const query = `
+    query ($userName: String) {
+      anime: MediaListCollection(userName: $userName, type: ANIME, status_in: [COMPLETED, CURRENT]) {
+        lists {
+          entries {
+            score
+            media {
+              id
+              idMal
+              type
+              episodes
+              title { romaji native english }
+            }
+          }
+        }
+      }
+      manga: MediaListCollection(userName: $userName, type: MANGA, status_in: [COMPLETED, CURRENT]) {
+        lists {
+          entries {
+            score
+            media {
+              id
+              idMal
+              type
+              episodes
+              title { romaji native english }
+            }
+          }
+        }
+      }
+    }
+  `;
+  const json = await aniListGraphQL(query, { userName }, "POST list");
+
+  const existingById = new Map(
+    (Array.isArray(existingMedia) ? existingMedia : [])
+      .filter((m) => m && m.id != null)
+      .map((m) => [m.id, m]),
+  );
+
+  const byId = new Map();
+  const collect = (col, fallbackType) => {
+    for (const list of col?.lists || []) {
+      for (const entry of list.entries || []) {
+        const media = entry?.media;
+        if (!media || media.id == null) continue;
+        const score = Number(entry.score) || 0;
+        const prev = byId.get(media.id);
+        if (prev && prev.score >= score) continue;
+        const cached = existingById.get(media.id);
+        byId.set(media.id, {
+          id: media.id,
+          idMal: media.idMal ?? null,
+          type: media.type || fallbackType,
+          episodes: media.episodes ?? null,
+          score,
+          title: {
+            native: media.title?.native || "",
+            romaji: media.title?.romaji || "",
+            english: media.title?.english || "",
+          },
+          characters: cached?.characters || [],
+          episodesList: cached?.episodesList || [],
+          syncedAt: cached?.syncedAt || null,
+          stale: cached?.stale ?? false,
+        });
+      }
+    }
+  };
+
+  collect(json.data?.anime, "ANIME");
+  collect(json.data?.manga, "MANGA");
+
+  return [...byId.values()].sort(
+    (a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id - b.id,
+  );
+}
+
+async function fetchJikanEpisodesForShow(idMal) {
+  const res = await fetch(`${JIKAN_BASE}/anime/${idMal}/episodes`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`Jikan ${res.status}: ${res.statusText}`);
+  const json = await res.json();
+  return (json.data || []).map((ep) => ({
+    number: ep.mal_id,
+    titleJapanese: ep.title_japanese || "",
+    titleRomanji: ep.title_romanji || "",
+    title: ep.title || "",
+  }));
+}
+
+export async function syncMediaBatch(
+  mediaList,
+  { batchSize = 10, delayMs = 350, onProgress } = {},
+) {
+  const list = Array.isArray(mediaList) ? mediaList : [];
+  const selected = list
+    .filter((item) => !item.syncedAt || item.stale)
+    .slice(0, batchSize);
+
+  if (selected.length === 0) {
+    return { mediaList: list, syncedCount: 0, episodeErrors: [] };
+  }
+
+  const ids = selected.map((item) => item.id);
+  const charQuery = `
+    query ($ids: [Int], $perPage: Int) {
+      Page(page: 1, perPage: $perPage) {
+        media(id_in: $ids) {
+          id
+          characters(sort: ROLE, perPage: 25) {
+            nodes {
+              name { native full alternative }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const charJson = await aniListGraphQL(
+    charQuery,
+    { ids, perPage: Math.max(10, selected.length) },
+    "POST characters-batch",
+  );
+
+  const charsByMediaId = new Map();
+  for (const m of charJson.data?.Page?.media || []) {
+    const chars = (m.characters?.nodes || []).map((node) => ({
+      native: node.name?.native || "",
+      full: node.name?.full || "",
+      alternative: Array.isArray(node.name?.alternative)
+        ? node.name.alternative.filter(Boolean)
+        : [],
+    }));
+    charsByMediaId.set(m.id, chars);
+  }
+
+  const episodesByMediaId = new Map();
+  const episodeErrors = [];
+  let fetchedAnyJikan = false;
+
+  for (let idx = 0; idx < selected.length; idx += 1) {
+    const item = selected[idx];
+    onProgress?.({ current: idx + 1, total: selected.length, item });
+    if (item.type !== "ANIME" || !item.idMal) {
+      episodesByMediaId.set(item.id, []);
+      continue;
+    }
+    if (fetchedAnyJikan) {
+      await sleep(delayMs);
+    }
+    fetchedAnyJikan = true;
+    try {
+      const eps = await fetchJikanEpisodesForShow(item.idMal);
+      episodesByMediaId.set(item.id, eps);
+    } catch (err) {
+      debugLog("jikan", "Episode fetch failed", {
+        id: item.id,
+        idMal: item.idMal,
+        error: String(err),
+      });
+      episodeErrors.push({
+        id: item.id,
+        idMal: item.idMal,
+        title:
+          item.title?.english ||
+          item.title?.romaji ||
+          item.title?.native ||
+          `Show #${item.id}`,
+        error: err.message,
+      });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const selectedIds = new Set(ids);
+  const updatedList = list.map((item) => {
+    if (!selectedIds.has(item.id)) return item;
+    return {
+      ...item,
+      characters: charsByMediaId.get(item.id) ?? item.characters ?? [],
+      episodesList: episodesByMediaId.has(item.id)
+        ? episodesByMediaId.get(item.id)
+        : item.episodesList || [],
+      syncedAt: now,
+      stale: false,
+    };
+  });
+
+  return {
+    mediaList: updatedList,
+    syncedCount: selected.length,
+    episodeErrors,
+  };
 }
 
 function parseJsonResponse(text) {
@@ -214,12 +436,58 @@ function parseJsonResponse(text) {
   return JSON.parse(cleaned);
 }
 
+function normalizeNoteValue(value) {
+  if (value == null) return null;
+  const trimmed = String(value).trim();
+  return trimmed || null;
+}
+
+function formatMediaMatchesForPrompt(mediaMatches) {
+  if (!mediaMatches) return "";
+  const lines = [];
+  const shows = (mediaMatches.shows || []).slice(0, 5);
+  const characters = (mediaMatches.characters || []).slice(0, 8);
+  const episodes = (mediaMatches.episodes || []).slice(0, 8);
+
+  if (shows.length > 0) {
+    lines.push(
+      `Matched shows: ${shows
+        .map(
+          (s) =>
+            `${s.native || s.romaji}${s.romaji && s.native ? ` (${s.romaji})` : ""}${s.english ? ` — ${s.english}` : ""}`,
+        )
+        .join("; ")}`,
+    );
+  }
+  if (characters.length > 0) {
+    lines.push(
+      `Matched characters: ${characters
+        .map(
+          (c) =>
+            `${c.native || c.full}${c.full && c.native ? ` (${c.full})` : ""} from ${c.showTitle}`,
+        )
+        .join("; ")}`,
+    );
+  }
+  if (episodes.length > 0) {
+    lines.push(
+      `Matched episodes: ${episodes
+        .map(
+          (e) =>
+            `${e.showTitle} Ep ${e.number}: ${e.titleJapanese}${e.titleRomanji ? ` (${e.titleRomanji})` : ""}${e.title ? ` — "${e.title}"` : ""}`,
+        )
+        .join("; ")}`,
+    );
+  }
+  return lines.join("\n");
+}
+
 export async function generateMnemonics({
   baseUrl,
   apiKey,
   model,
   item,
-  anilistTitles = [],
+  mediaMatches = null,
   personalContext = "",
   count = 3,
 }) {
@@ -227,19 +495,40 @@ export async function generateMnemonics({
   const componentsText =
     item.components.map((c) => `${c.characters} (${c.meaning})`).join(", ") ||
     "none";
-  const animeSample = anilistTitles.slice(0, 80).join("; ");
+  const wkMeaningMnemonic = stripWkMarkup(item.meaningMnemonic || "");
+  const wkMeaningHint = stripWkMarkup(item.meaningHint || "");
+  const wkReadingMnemonic = stripWkMarkup(item.readingMnemonic || "");
+  const wkReadingHint = stripWkMarkup(item.readingHint || "");
+  const matchesSummary = formatMediaMatchesForPrompt(mediaMatches);
+
+  const mistakeLine =
+    item.meaningIncorrect || item.readingIncorrect
+      ? `User mistake counts: meaning_incorrect=${item.meaningIncorrect || 0}, reading_incorrect=${item.readingIncorrect || 0} (${item.percentageCorrect ?? 100}% correct)`
+      : "";
 
   const prompt = [
-    `Create ${count} distinct, memorable Japanese mnemonic options for WaniKani item "${item.characters}" (${item.type}).`,
+    `Generate up to ${count} genuinely additive Japanese mnemonic options for WaniKani item "${item.characters}" (${item.type}).`,
     `Meanings: ${item.meanings.join(", ")}`,
     `Readings: ${item.readings.join(", ") || "n/a"}`,
     `Components/radicals: ${componentsText}`,
-    animeSample
-      ? `User's known anime/manga (use when naturally relevant): ${animeSample}`
-      : "",
+    mistakeLine,
+    wkMeaningMnemonic ? `WaniKani meaning mnemonic: ${wkMeaningMnemonic}` : "",
+    wkMeaningHint ? `WaniKani meaning hint: ${wkMeaningHint}` : "",
+    wkReadingMnemonic ? `WaniKani reading mnemonic: ${wkReadingMnemonic}` : "",
+    wkReadingHint ? `WaniKani reading hint: ${wkReadingHint}` : "",
+    matchesSummary
+      ? `Deterministic matches from user's AniList library:\n${matchesSummary}`
+      : "Deterministic matches from user's AniList library: none",
     personalContext ? `User's personal background: ${personalContext}` : "",
-    `Constraints: plain text only (no markdown/HTML), keep each meaning_note and reading_note under 420 characters so it fits WaniKani & Smouldering Durtles cleanly.`,
-    `Return ONLY valid JSON: {"options":[{"title":"short label","source":"anime|personal|general","meaning_note":"...","reading_note":"..."}]}`,
+    `Rules:`,
+    `- Leave blank by default! If you cannot clearly beat WaniKani's built-in mnemonic with concrete imagery, a vivid phonetic sound-alike, a matched show/character/episode, or the user's personal background, return {"options":[]}.`,
+    `- Either meaning_note or reading_note may be null when only the other side adds real value.`,
+    `- NEVER write generic tautological filler or restate the reading/meaning without a real hook.`,
+    `  BAD example (MUST be null): "With 'にゅうりょく', remember entering with strength."`,
+    `  GOOD example: concrete phonetic hook, matched anime/character/episode reference, or personal memory.`,
+    `- Telegraph style: skip filler preambles ("Visualize...", "Imagine...", "Think of...", "Remember...", "Connect...", "The sound X can remind you of..."). Jump straight to the image/hook (e.g. "typing vigorously to input data with strength." not "Visualize typing vigorously to input data with strength.").`,
+    `- Plain text only (no markdown/HTML), keep each non-null note short (well under 420 characters) so it fits WaniKani & Smouldering Durtles cleanly.`,
+    `Return ONLY valid JSON: {"options":[{"title":"short label","source":"anime|personal|general","reason":"1-line why this beats WK","meaning_note":"... or null","reading_note":"... or null"}]}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -257,11 +546,11 @@ export async function generateMnemonics({
         {
           role: "system",
           content:
-            "You write concise, vivid Japanese kanji/vocab mnemonics as strict JSON.",
+            "You write concise, vivid, strictly additive Japanese kanji/vocab mnemonics as strict JSON. Prefer returning null or an empty options array over weak or tautological filler.",
         },
         { role: "user", content: prompt },
       ],
-      temperature: 0.8,
+      temperature: 0.7,
     }),
   });
   debugLog("llm", "POST chat/completions", {
@@ -278,14 +567,22 @@ export async function generateMnemonics({
   const json = await res.json();
   const content = json.choices?.[0]?.message?.content || "";
   const parsed = parseJsonResponse(content);
-  if (!Array.isArray(parsed?.options) || parsed.options.length === 0) {
-    throw new Error("LLM returned no mnemonic options");
+  if (!Array.isArray(parsed?.options)) {
+    throw new Error("LLM returned malformed mnemonic response");
   }
-  return parsed.options.map((opt, idx) => ({
-    id: `${item.id}-${Date.now()}-${idx}`,
-    title: String(opt.title || `Option ${idx + 1}`),
-    source: String(opt.source || "general"),
-    meaningNote: String(opt.meaning_note || ""),
-    readingNote: String(opt.reading_note || ""),
-  }));
+
+  return parsed.options
+    .map((opt, idx) => {
+      const meaningNote = normalizeNoteValue(opt.meaning_note);
+      const readingNote = normalizeNoteValue(opt.reading_note);
+      return {
+        id: `${item.id}-${Date.now()}-${idx}`,
+        title: String(opt.title || `Option ${idx + 1}`),
+        source: String(opt.source || "general"),
+        reason: opt.reason ? String(opt.reason).trim() : "",
+        meaningNote,
+        readingNote,
+      };
+    })
+    .filter((opt) => opt.meaningNote !== null || opt.readingNote !== null);
 }

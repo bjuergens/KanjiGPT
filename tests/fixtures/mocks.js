@@ -37,6 +37,12 @@ export const WK_SUBJECTS = {
         meanings: [{ meaning: "Announce" }, { meaning: "Confess" }],
         readings: [{ reading: "こく" }, { reading: "つ" }],
         component_subject_ids: [2001],
+        meaning_mnemonic:
+          "A <radical>cow</radical> with a <radical>mouth</radical> stands up to <kanji>announce</kanji> the news.",
+        meaning_hint: "Picture a loud cow announcing things.",
+        reading_mnemonic:
+          "The cow shouts <reading>こく</reading> like a cuckoo clock.",
+        reading_hint: "Cuckoo sounds like <ja>こく</ja>.",
       },
     },
     {
@@ -48,6 +54,11 @@ export const WK_SUBJECTS = {
         meanings: [{ meaning: "Bear" }],
         readings: [{ reading: "くま" }],
         component_subject_ids: [],
+        meaning_mnemonic:
+          "This <vocabulary>bear</vocabulary> has four little legs.",
+        meaning_hint: "",
+        reading_mnemonic: "A bear named <reading>Kuma</reading>.",
+        reading_hint: "",
       },
     },
   ],
@@ -69,14 +80,19 @@ export const WK_COMPONENTS = {
   pages: { next_url: null },
 };
 
-export const ANILIST_RESPONSE = {
+export const ANILIST_LIST_RESPONSE = {
   data: {
     anime: {
       lists: [
         {
           entries: [
             {
+              score: 95,
               media: {
+                id: 101921,
+                idMal: 37999,
+                type: "ANIME",
+                episodes: 12,
                 title: {
                   native: "かぐや様は告らせたい",
                   romaji: "Kaguya-sama wa Kokurasetai",
@@ -88,8 +104,85 @@ export const ANILIST_RESPONSE = {
         },
       ],
     },
-    manga: { lists: [] },
+    manga: {
+      lists: [
+        {
+          entries: [
+            {
+              score: 80,
+              media: {
+                id: 30001,
+                idMal: 100,
+                type: "MANGA",
+                episodes: null,
+                title: {
+                  native: "熊の冒険",
+                  romaji: "Kuma no Bouken",
+                  english: "Bear Adventure",
+                },
+              },
+            },
+          ],
+        },
+      ],
+    },
   },
+};
+
+export const ANILIST_CHARACTERS_RESPONSE = {
+  data: {
+    Page: {
+      media: [
+        {
+          id: 101921,
+          characters: {
+            nodes: [
+              {
+                name: {
+                  native: "告人",
+                  full: "Akito",
+                  alternative: [],
+                },
+              },
+              {
+                name: {
+                  native: "四宮かぐや",
+                  full: "Kaguya Shinomiya",
+                  alternative: [],
+                },
+              },
+            ],
+          },
+        },
+        {
+          id: 30001,
+          characters: {
+            nodes: [
+              {
+                name: {
+                  native: "熊吉",
+                  full: "Kumakichi",
+                  alternative: [],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  },
+};
+
+export const JIKAN_EPISODES_RESPONSE = {
+  pagination: { has_next_page: false },
+  data: [
+    {
+      mal_id: 12,
+      title: "Kaguya Wants to Be Confessed To",
+      title_japanese: "かぐや様は告らせたい",
+      title_romanji: "Kaguya-sama wa Kokurasetai",
+    },
+  ],
 };
 
 export const LLM_RESPONSE = {
@@ -101,6 +194,8 @@ export const LLM_RESPONSE = {
             {
               title: "Kaguya-sama Confession",
               source: "anime",
+              reason:
+                "Uses the user's top-rated matched anime title instead of WK's generic cow story.",
               meaning_note:
                 "From かぐや様は告らせたい — using your mouth (口) to announce a confession!",
               reading_note: "Kokurasetai starts with こく (koku).",
@@ -108,12 +203,23 @@ export const LLM_RESPONSE = {
             {
               title: "XSS Probe Option",
               source: "general",
+              reason: "Tests plain-text rendering safety.",
               meaning_note:
                 "<img src=x onerror=window.__xss=1> Plain text announcement.",
-              reading_note: "こく like a cuckoo clock announcing the hour.",
+              reading_note: null,
             },
           ],
         }),
+      },
+    },
+  ],
+};
+
+export const LLM_EMPTY_RESPONSE = {
+  choices: [
+    {
+      message: {
+        content: JSON.stringify({ options: [] }),
       },
     },
   ],

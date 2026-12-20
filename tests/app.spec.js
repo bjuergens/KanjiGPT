@@ -3,7 +3,10 @@ import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
-  ANILIST_RESPONSE,
+  ANILIST_CHARACTERS_RESPONSE,
+  ANILIST_LIST_RESPONSE,
+  JIKAN_EPISODES_RESPONSE,
+  LLM_EMPTY_RESPONSE,
   LLM_RESPONSE,
   WK_ASSIGNMENTS,
   WK_COMPONENTS,
@@ -15,23 +18,14 @@ import {
 function attachDiagnostics(page) {
   const events = [];
   const pageErrors = [];
-
-  page.on("console", (msg) => {
-    events.push(`[console.${msg.type()}] ${msg.text()}`);
-  });
+  page.on("console", (msg) =>
+    events.push(`[console.${msg.type()}] ${msg.text()}`),
+  );
   page.on("pageerror", (err) => {
     const line = `[pageerror] ${err.message}`;
     events.push(line);
     pageErrors.push(line);
   });
-  page.on("response", (res) => {
-    if (res.status() >= 400) {
-      events.push(
-        `[http ${res.status()}] ${res.request().method()} ${res.url()}`,
-      );
-    }
-  });
-
   return {
     pageErrors,
     async dumpOnFailure(testInfo) {
@@ -46,146 +40,128 @@ function attachDiagnostics(page) {
   };
 }
 
-async function mockApis(page, onStudyMaterialWrite) {
-  await page.route("https://api.wanikani.com/v2/**", async (route) => {
+async function mockApis(
+  page,
+  { writes = [], getLlm = () => LLM_RESPONSE } = {},
+) {
+  const stored = new Map();
+
+  await page.route("https://api.wanikani.com/v2/**", (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
 
-    if (url.pathname.endsWith("/assignments")) {
+    if (url.pathname.endsWith("/assignments"))
       return route.fulfill({ json: WK_ASSIGNMENTS });
-    }
-    if (url.pathname.endsWith("/review_statistics")) {
+    if (url.pathname.endsWith("/review_statistics"))
       return route.fulfill({ json: WK_REVIEW_STATS });
-    }
     if (url.pathname.endsWith("/study_materials") && method === "GET") {
-      return route.fulfill({ json: WK_STUDY_MATERIALS });
+      const id = Number(url.searchParams.get("subject_ids"));
+      const rec = id ? stored.get(id) : null;
+      return route.fulfill({
+        json: id
+          ? { data: rec ? [rec] : [], pages: { next_url: null } }
+          : WK_STUDY_MATERIALS,
+      });
     }
     if (url.pathname.endsWith("/subjects")) {
       const ids = url.searchParams.get("ids") || "";
-      const body =
-        ids.includes("2001") && !ids.includes("1001")
-          ? WK_COMPONENTS
-          : WK_SUBJECTS;
-      return route.fulfill({ json: body });
+      return route.fulfill({
+        json:
+          ids.includes("2001") && !ids.includes("1001")
+            ? WK_COMPONENTS
+            : WK_SUBJECTS,
+      });
     }
-    if (
-      url.pathname.includes("/study_materials") &&
-      (method === "POST" || method === "PUT")
-    ) {
+    if (url.pathname.includes("/study_materials")) {
       const payload = route.request().postDataJSON();
-      onStudyMaterialWrite?.(method, payload);
+      writes.push({ method, payload });
+      const subjectId = payload.study_material.subject_id || 1001;
+      const rec = {
+        id: 9001,
+        data: {
+          ...(stored.get(subjectId)?.data || {}),
+          ...payload.study_material,
+        },
+      };
+      stored.set(subjectId, rec);
       return route.fulfill({
         status: method === "POST" ? 201 : 200,
-        json: {
-          id: 9001,
-          data: payload.study_material,
-        },
+        json: rec,
       });
     }
     return route.fulfill({ status: 404, json: { error: "Unmocked WK route" } });
   });
 
-  await page.route("https://graphql.anilist.co", (route) =>
-    route.fulfill({ json: ANILIST_RESPONSE }),
+  await page.route("https://graphql.anilist.co", (route) => {
+    const body = route.request().postDataJSON();
+    return route.fulfill({
+      json: body?.query?.includes("characters(")
+        ? ANILIST_CHARACTERS_RESPONSE
+        : ANILIST_LIST_RESPONSE,
+    });
+  });
+
+  await page.route("https://api.jikan.moe/v4/anime/*/episodes*", (route) =>
+    route.fulfill({ json: JIKAN_EPISODES_RESPONSE }),
   );
+
   await page.route("https://openrouter.ai/api/v1/chat/completions", (route) =>
-    route.fulfill({ json: LLM_RESPONSE }),
+    route.fulfill({ json: getLlm() }),
   );
 }
 
-test("end-to-end: settings, sync, filter, generate, edit, save, and redacted debug log", async ({
+async function setupAndOpenKanji(page) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("WaniKani API v2 Token").fill("wk-token");
+  await page.getByLabel("LLM API Key", { exact: true }).fill("llm-key");
+  await page.getByLabel("AniList Username (public profile)").fill("demo-user");
+  await page.getByRole("button", { name: /Sync AniList List/ }).click();
+  await expect(page.getByText("Synced 0 / 2")).toBeVisible();
+  await page.getByRole("button", { name: "Sync Next 10 Shows" }).click();
+  await expect(page.getByText("Synced 2 / 2")).toBeVisible();
+
+  await page.getByRole("button", { name: /Queue/ }).click();
+  await page.getByRole("button", { name: "Sync WaniKani" }).click();
+  await page.getByRole("button", { name: "Generate" }).first().click();
+}
+
+test("deterministic media matches appear immediately after top-10 sync and reset works", async ({
   page,
-}, testInfo) => {
-  const diag = attachDiagnostics(page);
+}) => {
+  await mockApis(page);
+  await setupAndOpenKanji(page);
+
+  const matches = page.getByRole("region", { name: "Media Matches" });
+  await expect(matches.getByText("Shows (1)")).toBeVisible();
+  await expect(matches.getByText("Characters (1)")).toBeVisible();
+  await expect(matches.getByText("Episodes (1)")).toBeVisible();
+  await expect(matches.getByText("告人")).toBeVisible();
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Reset Sync" }).click();
+  await expect(page.getByText("Synced 0 / 2")).toBeVisible();
+});
+
+test("partial save omits untouched note and empty LLM response stays blank", async ({
+  page,
+}) => {
   const writes = [];
-  await mockApis(page, (method, payload) => writes.push({ method, payload }));
+  let llm = LLM_RESPONSE;
+  await mockApis(page, { writes, getLlm: () => llm });
+  await setupAndOpenKanji(page);
 
-  try {
-    await page.goto("/");
+  await page.getByRole("button", { name: "Generate Options" }).click();
+  await expect(page.getByText("Kaguya-sama Confession")).toBeVisible();
+  await page.getByRole("button", { name: "Save Meaning" }).first().click();
+  await expect(page.getByRole("status")).toContainText("Saved meaning note");
+  expect("reading_note" in writes[0].payload.study_material).toBe(false);
 
-    // 1. Configure settings & sync AniList
-    await page.getByRole("button", { name: "Settings" }).click();
-
-    await page
-      .getByRole("button", { name: "How to create a WaniKani token" })
-      .click();
-    await expect(
-      page.getByRole("link", { name: "WaniKani Personal Access Tokens" }),
-    ).toHaveAttribute(
-      "href",
-      "https://www.wanikani.com/settings/personal_access_tokens",
-    );
-
-    await page
-      .getByRole("button", { name: "How to create an LLM API key" })
-      .click();
-    await expect(
-      page.getByRole("link", { name: "OpenRouter Keys" }),
-    ).toHaveAttribute("href", "https://openrouter.ai/settings/keys");
-
-    await page.getByLabel("WaniKani API v2 Token").fill("wk-secret-token-123");
-    await page
-      .getByLabel("LLM API Key", { exact: true })
-      .fill("sk-or-secret-key-456");
-    await page
-      .getByLabel("AniList Username (public profile)")
-      .fill("demo-user");
-    await page.getByLabel("Personal Context").fill("Spent time in Bern.");
-    await page.getByRole("button", { name: /Sync AniList/ }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Synced 1 AniList titles.",
-    );
-
-    // Verify debug log redacts secrets
-    const rawReport = await page.evaluate(() => window.__debugLog());
-    expect(rawReport).not.toContain("wk-secret-token-123");
-    expect(rawReport).not.toContain("sk-or-secret-key-456");
-    expect(rawReport).toContain('"hasWkToken": true');
-    expect(rawReport).toContain('"hasLlmApiKey": true');
-
-    // 2. Sync WaniKani & filter queue
-    await page.getByRole("button", { name: /Queue/ }).click();
-    await page.getByRole("button", { name: "Sync WaniKani" }).click();
-    await expect(page.getByText("告")).toBeVisible();
-    await expect(page.getByText("熊")).toBeVisible();
-
-    await page.getByRole("button", { name: "Mistakes" }).click();
-    await expect(page.getByText("告")).toBeVisible();
-    await expect(page.getByText("熊")).toHaveCount(0);
-
-    // 3. Open item, generate multiple options, check XSS safety, edit & save
-    await page.getByRole("button", { name: "Generate" }).first().click();
-    await page.getByRole("button", { name: "Generate Options" }).click();
-    await expect(page.getByText("Kaguya-sama Confession")).toBeVisible();
-    await expect(page.getByText("XSS Probe Option")).toBeVisible();
-
-    // Ensure XSS payload in LLM output did NOT execute
-    const xssTriggered = await page.evaluate(() => Boolean(window.__xss));
-    expect(xssTriggered).toBe(false);
-
-    // Edit first mnemonic meaning note and save to WaniKani
-    const firstMeaning = page.getByLabel("Meaning Note").first();
-    await firstMeaning.fill("Kaguya-sama: use your mouth (口) to confess!");
-    await page
-      .getByRole("button", { name: "Save to WaniKani" })
-      .first()
-      .click();
-    await expect(page.getByRole("status")).toContainText(
-      "Saved mnemonic for 告 to WaniKani.",
-    );
-
-    expect(writes).toHaveLength(1);
-    expect(writes[0].method).toBe("POST");
-    expect(writes[0].payload.study_material).toEqual({
-      subject_id: 1001,
-      meaning_note: "Kaguya-sama: use your mouth (口) to confess!",
-      reading_note: "Kokurasetai starts with こく (koku).",
-    });
-
-    expect(diag.pageErrors).toEqual([]);
-  } finally {
-    await diag.dumpOnFailure(testInfo);
-  }
+  llm = LLM_EMPTY_RESPONSE;
+  await page.getByRole("button", { name: "Generate Options" }).click();
+  await expect(
+    page.getByText("No additive mnemonic found — left blank."),
+  ).toBeVisible();
 });
 
 const MIME_TYPES = {

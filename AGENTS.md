@@ -14,3 +14,4 @@ See [`doc/2026-12-19_idea.md`](doc/2026-12-19_idea.md) and [`doc/architecture.md
 - Before implementing, present the main strategies/options and wait for explicit sign-off.
 - Questions are not calls to action (except read-only exploration/research) — answer them, and ask when the desired action is unclear.
 - Ask only 1 question at a time; an ignored question is never a "yes".
+- **Antigravity workflow:** Work on a feature branch and leave changes uncommitted for review unless asked to commit/push. When pushing, include the staging URL (`https://bjuergens.github.io/KanjiGPT/staging/`) and an ETA for the deploy.

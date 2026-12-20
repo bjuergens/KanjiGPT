@@ -1,10 +1,11 @@
 import { render } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  fetchAniListTitles,
+  fetchAniListMediaList,
   fetchWaniKaniQueue,
   generateMnemonics,
   saveStudyMaterial,
+  syncMediaBatch,
 } from "./api.js";
 import {
   cacheGet,
@@ -24,11 +25,12 @@ function App() {
   const [settings, setSettings] = useState(() => loadSettings());
   const [tab, setTab] = useState("queue");
   const [queue, setQueue] = useState([]);
-  const [anilistTitles, setAnilistTitles] = useState([]);
+  const [mediaList, setMediaList] = useState([]);
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [options, setOptions] = useState([]);
+  const [hasGenerated, setHasGenerated] = useState(false);
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState(null);
   const [importText, setImportText] = useState("");
@@ -44,10 +46,10 @@ function App() {
   const lastUpdateCheckRef = useRef(0);
 
   useEffect(() => {
-    Promise.all([cacheGet("wk.queue"), cacheGet("anilist.titles")]).then(
-      ([q, titles]) => {
+    Promise.all([cacheGet("wk.queue"), cacheGet("anilist.media")]).then(
+      ([q, m]) => {
         if (Array.isArray(q)) setQueue(q);
-        if (Array.isArray(titles)) setAnilistTitles(titles);
+        if (Array.isArray(m)) setMediaList(m);
       },
     );
 
@@ -131,6 +133,56 @@ function App() {
     () => queue.find((item) => item.id === selectedId) || null,
     [queue, selectedId],
   );
+
+  const syncedMediaCount = useMemo(
+    () => mediaList.filter((m) => m.syncedAt && !m.stale).length,
+    [mediaList],
+  );
+
+  const hasSyncedDetails = useMemo(
+    () => mediaList.some((m) => Boolean(m.syncedAt)),
+    [mediaList],
+  );
+
+  const mediaMatches = useMemo(() => {
+    const chars = selectedItem?.characters?.trim();
+    if (!chars) return { shows: [], characters: [], episodes: [] };
+    const shows = [];
+    const characters = [];
+    const episodes = [];
+    for (const m of mediaList) {
+      const native = m.title?.native || "";
+      const romaji = m.title?.romaji || "";
+      const english = m.title?.english || "";
+      const showTitle = english || romaji || native;
+      if (native.includes(chars)) {
+        shows.push({ mediaId: m.id, native, romaji, english });
+      }
+      for (const ch of m.characters || []) {
+        if (ch.native?.includes(chars)) {
+          characters.push({
+            mediaId: m.id,
+            native: ch.native,
+            full: ch.full || "",
+            showTitle,
+          });
+        }
+      }
+      for (const ep of m.episodesList || []) {
+        if (ep.titleJapanese?.includes(chars)) {
+          episodes.push({
+            mediaId: m.id,
+            number: ep.number,
+            titleJapanese: ep.titleJapanese,
+            titleRomanji: ep.titleRomanji || "",
+            title: ep.title || "",
+            showTitle,
+          });
+        }
+      }
+    }
+    return { shows, characters, episodes };
+  }, [selectedItem, mediaList]);
 
   const filteredQueue = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -224,12 +276,15 @@ function App() {
     setBusy("sync-al");
     setStatus(null);
     try {
-      const titles = await fetchAniListTitles(settings.anilistUser.trim());
-      setAnilistTitles(titles);
-      await cacheSet("anilist.titles", titles);
+      const list = await fetchAniListMediaList(
+        settings.anilistUser.trim(),
+        mediaList,
+      );
+      setMediaList(list);
+      await cacheSet("anilist.media", list);
       setStatus({
         kind: "ok",
-        text: `Synced ${titles.length} AniList titles.`,
+        text: `Synced ${list.length} AniList shows.`,
       });
     } catch (err) {
       debugLog("ui", "AniList sync failed", { error: String(err) });
@@ -239,9 +294,62 @@ function App() {
     }
   }
 
+  async function handleSyncMediaBatch() {
+    if (mediaList.length === 0) {
+      setStatus({ kind: "error", text: "Sync your AniList list first." });
+      return;
+    }
+    setBusy("sync-al-batch");
+    setStatus(null);
+    try {
+      const {
+        mediaList: nextList,
+        syncedCount,
+        episodeErrors,
+      } = await syncMediaBatch(mediaList, { batchSize: 10 });
+      if (syncedCount === 0) {
+        setStatus({
+          kind: "ok",
+          text: "All shows are already synced. Use Reset Sync to re-sync from the top.",
+        });
+        return;
+      }
+      setMediaList(nextList);
+      await cacheSet("anilist.media", nextList);
+      if (episodeErrors.length > 0) {
+        setStatus({
+          kind: "warn",
+          text: `Synced ${syncedCount} shows (${episodeErrors.length} episode fetch error${episodeErrors.length === 1 ? "" : "s"}).`,
+        });
+      } else {
+        setStatus({
+          kind: "ok",
+          text: `Synced characters & episodes for ${syncedCount} shows.`,
+        });
+      }
+    } catch (err) {
+      debugLog("ui", "AniList batch sync failed", { error: String(err) });
+      setStatus({ kind: "error", text: err.message });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleResetMediaSync() {
+    if (mediaList.length === 0) return;
+    const nextList = mediaList.map((m) => ({ ...m, stale: true }));
+    setMediaList(nextList);
+    await cacheSet("anilist.media", nextList);
+    setStatus({
+      kind: "ok",
+      text: "Marked all shows stale. Next batch will start from your top 10.",
+    });
+  }
+
   function openItem(item) {
     setSelectedId(item.id);
     setOptions([]);
+    setHasGenerated(false);
     setStatus(null);
     setTab("picker");
   }
@@ -264,10 +372,11 @@ function App() {
         apiKey: settings.llmApiKey.trim(),
         model: settings.llmModel.trim(),
         item: selectedItem,
-        anilistTitles,
+        mediaMatches,
         personalContext: settings.personalContext.trim(),
       });
       setOptions(generated);
+      setHasGenerated(true);
     } catch (err) {
       debugLog("ui", "Generation failed", { error: String(err) });
       setStatus({ kind: "error", text: err.message });
@@ -282,28 +391,60 @@ function App() {
     );
   }
 
-  async function handleSaveOption(opt) {
+  async function handleSaveOption(opt, mode = "both") {
     if (!selectedItem) return;
-    setBusy(`save-${opt.id}`);
+    const meaningText = (opt.meaningNote ?? "").trim();
+    const readingText = (opt.readingNote ?? "").trim();
+    const fields = {};
+    if (mode === "meaning" || mode === "both") {
+      if (meaningText) fields.meaningNote = meaningText;
+    }
+    if (mode === "reading" || mode === "both") {
+      if (readingText) fields.readingNote = readingText;
+    }
+    if (fields.meaningNote === undefined && fields.readingNote === undefined) {
+      setStatus({ kind: "error", text: "Nothing to save for that field." });
+      return;
+    }
+
+    setBusy(`save-${opt.id}-${mode}`);
     setStatus(null);
     try {
       const saved = await saveStudyMaterial(
         settings.wkToken.trim(),
         selectedItem.id,
         selectedItem.studyMaterial?.id || null,
-        {
-          meaningNote: opt.meaningNote.trim(),
-          readingNote: opt.readingNote.trim(),
-        },
+        fields,
       );
-      const nextQueue = queue.map((item) =>
-        item.id === selectedItem.id ? { ...item, studyMaterial: saved } : item,
-      );
+      const nextQueue = queue.map((item) => {
+        if (item.id !== selectedItem.id) return item;
+        const prevMat = item.studyMaterial || {};
+        return {
+          ...item,
+          studyMaterial: {
+            id: saved.id,
+            meaningNote:
+              fields.meaningNote !== undefined
+                ? saved.meaningNote
+                : saved.meaningNote || prevMat.meaningNote || "",
+            readingNote:
+              fields.readingNote !== undefined
+                ? saved.readingNote
+                : saved.readingNote || prevMat.readingNote || "",
+          },
+        };
+      });
       setQueue(nextQueue);
       await cacheSet("wk.queue", nextQueue);
+      const label =
+        mode === "meaning"
+          ? "meaning note"
+          : mode === "reading"
+            ? "reading note"
+            : "mnemonic";
       setStatus({
         kind: "ok",
-        text: `Saved mnemonic for ${selectedItem.characters} to WaniKani.`,
+        text: `Saved ${label} for ${selectedItem.characters} to WaniKani.`,
       });
     } catch (err) {
       debugLog("ui", "Save failed", { error: String(err) });
@@ -552,14 +693,42 @@ function App() {
               />
               <button
                 type="button"
-                disabled={busy === "sync-al"}
+                disabled={busy === "sync-al" || busy === "sync-al-batch"}
                 onClick={handleSyncAniList}
               >
                 {busy === "sync-al"
                   ? "Syncing..."
-                  : `Sync AniList (${anilistTitles.length})`}
+                  : `Sync AniList List (${mediaList.length})`}
               </button>
             </div>
+            {mediaList.length > 0 && (
+              <div class="row">
+                <button
+                  type="button"
+                  disabled={
+                    busy === "sync-al" ||
+                    busy === "sync-al-batch" ||
+                    syncedMediaCount >= mediaList.length
+                  }
+                  onClick={handleSyncMediaBatch}
+                >
+                  {busy === "sync-al-batch"
+                    ? "Syncing 10..."
+                    : "Sync Next 10 Shows"}
+                </button>
+                <button
+                  type="button"
+                  class="secondary"
+                  disabled={busy === "sync-al" || busy === "sync-al-batch"}
+                  onClick={handleResetMediaSync}
+                >
+                  Reset Sync
+                </button>
+                <span class="muted">
+                  Synced {syncedMediaCount} / {mediaList.length}
+                </span>
+              </div>
+            )}
           </div>
 
           <div class="field">
@@ -717,59 +886,190 @@ function App() {
               </div>
             )}
             {selectedItem.studyMaterial && (
-              <div class="muted">
-                Current WK note:{" "}
-                {selectedItem.studyMaterial.meaningNote || "(none)"}
-              </div>
+              <>
+                <div class="muted">
+                  Current WK meaning note:{" "}
+                  {selectedItem.studyMaterial.meaningNote || "(none)"}
+                </div>
+                <div class="muted">
+                  Current WK reading note:{" "}
+                  {selectedItem.studyMaterial.readingNote || "(none)"}
+                </div>
+              </>
             )}
           </div>
 
-          {options.map((opt) => (
-            <article key={opt.id} class="card stack">
-              <div class="spread">
-                <strong>{opt.title}</strong>
-                <span class="badge">{opt.source}</span>
-              </div>
-              <div class="field">
-                <label for={`meaning-${opt.id}`}>Meaning Note</label>
-                <textarea
-                  id={`meaning-${opt.id}`}
-                  value={opt.meaningNote}
-                  onInput={(e) =>
-                    editOption(opt.id, "meaningNote", e.currentTarget.value)
-                  }
-                />
-                <div
-                  class={`counter ${opt.meaningNote.length > NOTE_LIMIT ? "over" : ""}`}
-                >
-                  {opt.meaningNote.length} / {NOTE_LIMIT}
-                </div>
-              </div>
-              <div class="field">
-                <label for={`reading-${opt.id}`}>Reading Note</label>
-                <textarea
-                  id={`reading-${opt.id}`}
-                  value={opt.readingNote}
-                  onInput={(e) =>
-                    editOption(opt.id, "readingNote", e.currentTarget.value)
-                  }
-                />
-                <div
-                  class={`counter ${opt.readingNote.length > NOTE_LIMIT ? "over" : ""}`}
-                >
-                  {opt.readingNote.length} / {NOTE_LIMIT}
-                </div>
-              </div>
-              <button
-                type="button"
-                class="primary"
-                disabled={busy === `save-${opt.id}`}
-                onClick={() => handleSaveOption(opt)}
-              >
-                {busy === `save-${opt.id}` ? "Saving..." : "Save to WaniKani"}
-              </button>
+          <section class="card stack" aria-label="Media Matches">
+            <h2 class="section-title">Media Matches</h2>
+            {!hasSyncedDetails && (
+              <p class="muted empty-note">
+                Use &quot;Sync Next 10 Shows&quot; in Settings to load character
+                names and Japanese episode titles.
+              </p>
+            )}
+
+            <div class="matches-group">
+              <h3 class="matches-heading">
+                Shows ({mediaMatches.shows.length})
+              </h3>
+              {mediaMatches.shows.length === 0 ? (
+                <p class="muted empty-note">None in synced library</p>
+              ) : (
+                <ul class="match-list">
+                  {mediaMatches.shows.map((m) => (
+                    <li key={`show-${m.mediaId}`} class="match-row">
+                      <div class="match-main">
+                        <span class="match-native">{m.native || m.romaji}</span>
+                        <span class="match-sub">
+                          {[m.romaji, m.english].filter(Boolean).join(" — ")}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div class="matches-group">
+              <h3 class="matches-heading">
+                Characters ({mediaMatches.characters.length})
+              </h3>
+              {mediaMatches.characters.length === 0 ? (
+                <p class="muted empty-note">None in synced library</p>
+              ) : (
+                <ul class="match-list">
+                  {mediaMatches.characters.map((c, idx) => (
+                    <li key={`char-${c.mediaId}-${idx}`} class="match-row">
+                      <div class="match-main">
+                        <span class="match-native">{c.native || c.full}</span>
+                        <span class="match-sub">
+                          {[c.full, c.showTitle].filter(Boolean).join(" — ")}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div class="matches-group">
+              <h3 class="matches-heading">
+                Episodes ({mediaMatches.episodes.length})
+              </h3>
+              {mediaMatches.episodes.length === 0 ? (
+                <p class="muted empty-note">None in synced library</p>
+              ) : (
+                <ul class="match-list">
+                  {mediaMatches.episodes.map((ep, idx) => (
+                    <li
+                      key={`ep-${ep.mediaId}-${ep.number}-${idx}`}
+                      class="match-row"
+                    >
+                      <div class="match-main">
+                        <span class="match-native">
+                          {ep.titleJapanese || ep.title}
+                        </span>
+                        <span class="match-sub">
+                          {[
+                            `${ep.showTitle} Ep ${ep.number}`,
+                            ep.titleRomanji,
+                            ep.title,
+                          ]
+                            .filter(Boolean)
+                            .join(" — ")}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          {hasGenerated && !busy && options.length === 0 && (
+            <article class="card">
+              <p class="muted empty-note">
+                No additive mnemonic found — left blank.
+              </p>
             </article>
-          ))}
+          )}
+
+          {options.map((opt) => {
+            const meaningText = opt.meaningNote ?? "";
+            const readingText = opt.readingNote ?? "";
+            const hasMeaning = Boolean(meaningText.trim());
+            const hasReading = Boolean(readingText.trim());
+            const isSaving = busy.startsWith(`save-${opt.id}-`);
+            return (
+              <article key={opt.id} class="card stack">
+                <div class="spread">
+                  <strong>{opt.title}</strong>
+                  <span class="badge">{opt.source}</span>
+                </div>
+                {opt.reason && <div class="muted">{opt.reason}</div>}
+                <div class="field">
+                  <label for={`meaning-${opt.id}`}>Meaning Note</label>
+                  <textarea
+                    id={`meaning-${opt.id}`}
+                    placeholder="(left blank)"
+                    value={meaningText}
+                    onInput={(e) =>
+                      editOption(opt.id, "meaningNote", e.currentTarget.value)
+                    }
+                  />
+                  <div
+                    class={`counter ${meaningText.length > NOTE_LIMIT ? "over" : ""}`}
+                  >
+                    {meaningText.length} / {NOTE_LIMIT}
+                  </div>
+                </div>
+                <div class="field">
+                  <label for={`reading-${opt.id}`}>Reading Note</label>
+                  <textarea
+                    id={`reading-${opt.id}`}
+                    placeholder="(left blank)"
+                    value={readingText}
+                    onInput={(e) =>
+                      editOption(opt.id, "readingNote", e.currentTarget.value)
+                    }
+                  />
+                  <div
+                    class={`counter ${readingText.length > NOTE_LIMIT ? "over" : ""}`}
+                  >
+                    {readingText.length} / {NOTE_LIMIT}
+                  </div>
+                </div>
+                <div class="row">
+                  <button
+                    type="button"
+                    disabled={isSaving || !hasMeaning}
+                    onClick={() => handleSaveOption(opt, "meaning")}
+                  >
+                    {busy === `save-${opt.id}-meaning`
+                      ? "Saving..."
+                      : "Save Meaning"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSaving || !hasReading}
+                    onClick={() => handleSaveOption(opt, "reading")}
+                  >
+                    {busy === `save-${opt.id}-reading`
+                      ? "Saving..."
+                      : "Save Reading"}
+                  </button>
+                  <button
+                    type="button"
+                    class="primary"
+                    disabled={isSaving || !hasMeaning || !hasReading}
+                    onClick={() => handleSaveOption(opt, "both")}
+                  >
+                    {busy === `save-${opt.id}-both` ? "Saving..." : "Save Both"}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </section>
       )}
     </main>
