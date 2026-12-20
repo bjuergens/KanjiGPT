@@ -256,25 +256,15 @@ function App() {
             <div class="field">
               <div class="label-row">
                 <label for="wk-token">WaniKani API v2 Token</label>
-                <div class="label-actions">
-                  <a
-                    class="help-link"
-                    href="https://www.wanikani.com/settings/personal_access_tokens"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Get token ↗
-                  </a>
-                  <button
-                    type="button"
-                    class=${`info-btn ${openHelp === "wk" ? "active" : ""}`}
-                    aria-label="How to create a WaniKani token"
-                    aria-expanded=${openHelp === "wk"}
-                    onClick=${() => setOpenHelp(openHelp === "wk" ? null : "wk")}
-                  >
-                    i
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  class=${`info-btn ${openHelp === "wk" ? "active" : ""}`}
+                  aria-label="How to create a WaniKani token"
+                  aria-expanded=${openHelp === "wk"}
+                  onClick=${() => setOpenHelp(openHelp === "wk" ? null : "wk")}
+                >
+                  i
+                </button>
               </div>
               ${
                 openHelp === "wk" &&
@@ -323,25 +313,15 @@ function App() {
             <div class="field">
               <div class="label-row">
                 <label for="llm-key">LLM API Key</label>
-                <div class="label-actions">
-                  <a
-                    class="help-link"
-                    href="https://openrouter.ai/settings/keys"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Get key ↗
-                  </a>
-                  <button
-                    type="button"
-                    class=${`info-btn ${openHelp === "llm" ? "active" : ""}`}
-                    aria-label="How to create an LLM API key"
-                    aria-expanded=${openHelp === "llm"}
-                    onClick=${() => setOpenHelp(openHelp === "llm" ? null : "llm")}
-                  >
-                    i
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  class=${`info-btn ${openHelp === "llm" ? "active" : ""}`}
+                  aria-label="How to create an LLM API key"
+                  aria-expanded=${openHelp === "llm"}
+                  onClick=${() => setOpenHelp(openHelp === "llm" ? null : "llm")}
+                >
+                  i
+                </button>
               </div>
               ${
                 openHelp === "llm" &&

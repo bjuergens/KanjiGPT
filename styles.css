@@ -164,23 +164,8 @@ textarea {
   gap: 8px;
 }
 
-.label-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 a {
   color: var(--accent);
-}
-
-.help-link {
-  font-size: 0.85rem;
-  text-decoration: none;
-}
-
-.help-link:hover {
-  text-decoration: underline;
 }
 
 .info-btn {
