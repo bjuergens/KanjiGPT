@@ -24,8 +24,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: lts/*
-          cache: npm
-      - run: npm ci
+      - run: npm install
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
       - if: failure()
@@ -39,8 +38,12 @@ jobs:
     needs: [lint, test]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+
       - name: Checkout main (production)
         uses: actions/checkout@v6
         with:
@@ -56,18 +59,18 @@ jobs:
       - name: Assemble _site (prod at /, staging at /staging/)
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p _site _site/staging
-          APP_FILES=(index.html styles.css manifest.json sw.js app.js api.js storage.js)
-          for f in "${APP_FILES[@]}"; do
-            [ -f "_main/$f" ] && cp "_main/$f" "_site/$f"
-          done
-          SRC="_main"
+
+          (cd _main && npm install && npm run build)
+          cp -R _main/dist/. _site/
+
           if [ -d "_staging" ]; then
-            SRC="_staging"
+            (cd _staging && npm install && npm run build)
+            cp -R _staging/dist/. _site/staging/
+          else
+            cp -R _main/dist/. _site/staging/
           fi
-          for f in "${APP_FILES[@]}"; do
-            [ -f "$SRC/$f" ] && cp "$SRC/$f" "_site/staging/$f"
-          done
 
       - uses: actions/upload-pages-artifact@v4
         with:

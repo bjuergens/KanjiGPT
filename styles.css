@@ -255,6 +255,19 @@ a {
   color: var(--ok);
 }
 
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  margin-bottom: 12px;
+}
+
 .counter {
   font-size: 0.8rem;
   color: var(--muted);

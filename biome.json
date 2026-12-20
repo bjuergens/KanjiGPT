@@ -4,11 +4,15 @@
     "includes": [
       "**",
       "!node_modules",
+      "!dist",
       "!test-results",
       "!playwright-report",
       "!.agents",
       "!skills-lock.json"
     ]
+  },
+  "javascript": {
+    "jsxRuntime": "transparent"
   },
   "formatter": {
     "indentStyle": "space",

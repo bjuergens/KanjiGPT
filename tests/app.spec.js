@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   ANILIST_RESPONSE,
@@ -181,6 +184,143 @@ test("end-to-end: settings, sync, filter, generate, edit, save, and redacted deb
 
     expect(diag.pageErrors).toEqual([]);
   } finally {
+    await diag.dumpOnFailure(testInfo);
+  }
+});
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+};
+
+async function startDistServer() {
+  const distDir = join(process.cwd(), "dist");
+  let overrideBuildId = null;
+
+  const server = createServer((req, res) => {
+    const reqPath = new URL(req.url, "http://127.0.0.1").pathname;
+    const relPath =
+      reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+    const filePath = join(distDir, relPath);
+    try {
+      let body = readFileSync(filePath);
+      if (relPath === "sw.js" && overrideBuildId) {
+        body = Buffer.from(
+          body
+            .toString("utf8")
+            .replace(
+              /const BUILD_ID = "[^"]+";/,
+              `const BUILD_ID = "${overrideBuildId}";`,
+            ),
+        );
+      }
+      res.writeHead(200, {
+        "Content-Type":
+          MIME_TYPES[extname(filePath)] || "application/octet-stream",
+        "Cache-Control": "no-store",
+      });
+      res.end(body);
+    } catch {
+      res.writeHead(404);
+      res.end("Not found");
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  return {
+    url: `http://127.0.0.1:${port}`,
+    setBuildId(next) {
+      overrideBuildId = next;
+    },
+    close() {
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test("service worker update banner prompts reload and preserves localStorage + IndexedDB", async ({
+  page,
+}, testInfo) => {
+  const diag = attachDiagnostics(page);
+  await mockApis(page);
+  const server = await startDistServer();
+
+  try {
+    await page.goto(server.url);
+
+    // Wait for initial SW registration to activate and claim the page
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) {
+        await new Promise((resolve) =>
+          navigator.serviceWorker.addEventListener(
+            "controllerchange",
+            resolve,
+            {
+              once: true,
+            },
+          ),
+        );
+      }
+    });
+
+    // First install must NOT show an update banner
+    const updateRegion = page.getByRole("region", { name: "App update" });
+    await expect(updateRegion).toHaveCount(0);
+
+    // Populate localStorage settings and IndexedDB API cache
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByLabel("WaniKani API v2 Token").fill("wk-persist-token");
+    await page.getByLabel("Personal Context").fill("Keep me across reloads.");
+    await page.getByRole("button", { name: /Queue/ }).click();
+    await page.getByRole("button", { name: "Sync WaniKani" }).click();
+    await expect(page.getByText("告")).toBeVisible();
+
+    // Publish a newer stamped sw.js (different BUILD_ID) on the server
+    server.setBuildId("v2-test-build");
+
+    // Trigger manual update check in Settings
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Check for Updates" }).click();
+    await expect(updateRegion).toBeVisible();
+    await expect(updateRegion).toContainText("Update available");
+
+    // Dismissing hides the banner; re-checking surfaces it again
+    await updateRegion.getByRole("button", { name: "Later" }).click();
+    await expect(updateRegion).toHaveCount(0);
+    await page.getByRole("button", { name: "Check for Updates" }).click();
+    await expect(updateRegion).toBeVisible();
+
+    // Clicking Reload activates the waiting SW and reloads the page
+    await Promise.all([
+      page.waitForEvent("load"),
+      updateRegion.getByRole("button", { name: "Reload" }).click(),
+    ]);
+
+    await expect(updateRegion).toHaveCount(0);
+
+    // Verify old SW cache was replaced by v2-test-build
+    const cacheKeys = await page.evaluate(() => caches.keys());
+    expect(cacheKeys.some((k) => k.endsWith("v2-test-build"))).toBe(true);
+    expect(cacheKeys.filter((k) => k.startsWith("kanjigpt-"))).toHaveLength(1);
+
+    // Verify IndexedDB API cache and localStorage settings survived reload
+    await expect(page.getByText("告")).toBeVisible();
+    await expect(page.getByText("熊")).toBeVisible();
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByLabel("WaniKani API v2 Token")).toHaveValue(
+      "wk-persist-token",
+    );
+    await expect(page.getByLabel("Personal Context")).toHaveValue(
+      "Keep me across reloads.",
+    );
+
+    expect(diag.pageErrors).toEqual([]);
+  } finally {
+    await server.close();
     await diag.dumpOnFailure(testInfo);
   }
 });
