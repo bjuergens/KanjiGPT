@@ -65,6 +65,50 @@ export const WK_SUBJECTS = {
   pages: { next_url: null },
 };
 
+export const WK_USER = {
+  data: {
+    level: 14,
+  },
+};
+
+export const WK_UPCOMING_SUBJECTS = {
+  data: [
+    // Duplicate of started subject 1001 to verify deduplication
+    WK_SUBJECTS.data[0],
+    {
+      id: 1004,
+      object: "vocabulary",
+      data: {
+        characters: "告白",
+        level: 15,
+        meanings: [{ meaning: "Confession" }],
+        readings: [{ reading: "こくはく" }],
+        component_subject_ids: [1001],
+        meaning_mnemonic: "Announcing something white and pure.",
+        meaning_hint: "",
+        reading_mnemonic: "Read as こくはく.",
+        reading_hint: "",
+      },
+    },
+    {
+      id: 1003,
+      object: "kanji",
+      data: {
+        characters: "白",
+        level: 14,
+        meanings: [{ meaning: "White" }],
+        readings: [{ reading: "はく" }, { reading: "しろ" }],
+        component_subject_ids: [],
+        meaning_mnemonic: "A drop on top of the sun is blindingly white.",
+        meaning_hint: "",
+        reading_mnemonic: "Haku is white.",
+        reading_hint: "",
+      },
+    },
+  ],
+  pages: { next_url: null },
+};
+
 export const WK_COMPONENTS = {
   data: [
     {

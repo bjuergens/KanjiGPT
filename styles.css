@@ -234,6 +234,11 @@ a {
   color: var(--ok);
 }
 
+.badge.upcoming {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .jp {
   font-size: 1.6rem;
   font-weight: 700;

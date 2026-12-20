@@ -202,6 +202,7 @@ function App() {
     const q = search.trim().toLowerCase();
     return queue.filter((item) => {
       if (filter === "mistakes" && !item.isMistake) return false;
+      if (filter === "upcoming" && !item.isUpcoming) return false;
       if (filter === "kanji" && item.type !== "kanji") return false;
       if (filter === "vocab" && item.type === "kanji") return false;
       if (!q) return true;
@@ -801,6 +802,7 @@ function App() {
                 {[
                   ["all", "All"],
                   ["mistakes", "Mistakes"],
+                  ["upcoming", "Upcoming"],
                   ["kanji", "Kanji"],
                   ["vocab", "Vocab"],
                 ].map(([id, label]) => (
@@ -850,6 +852,11 @@ function App() {
                     {item.isMistake && (
                       <span class="badge mistake">
                         {item.percentageCorrect}%
+                      </span>
+                    )}
+                    {item.isUpcoming && (
+                      <span class="badge upcoming">
+                        Lv {item.level} · upcoming
                       </span>
                     )}
                     {(item.studyMaterial?.meaningNote ||
