@@ -1072,6 +1072,9 @@ function App() {
           })}
         </section>
       )}
+      <footer class="build-stamp" title="Build timestamp">
+        {import.meta.env.VITE_BUILD_TIME}
+      </footer>
     </main>
   );
 }

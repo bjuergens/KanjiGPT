@@ -112,6 +112,9 @@ async function mockApis(
 
 async function setupAndOpenKanji(page) {
   await page.goto("/");
+  await expect(page.getByTitle("Build timestamp")).toHaveText(
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+  );
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("WaniKani API v2 Token").fill("wk-token");
   await page.getByLabel("LLM API Key", { exact: true }).fill("llm-key");
