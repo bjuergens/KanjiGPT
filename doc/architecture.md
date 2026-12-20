@@ -5,7 +5,7 @@ Lean, backendless BYOK PWA on GitHub Pages (from [`2026-12-19_idea.md`](./2026-1
 ## Stack
 
 - **Hosting & Build:** GitHub Pages (`/` prod, `/staging/` branch previews) built with Vite 8 (`base: "./"`).
-- **APIs (direct from browser, no proxy, no Jisho):** WaniKani API v2 (`subjects`, `assignments`, `review_statistics`, `study_materials`), AniList GraphQL (public username), OpenRouter / OpenAI-compatible LLM.
+- **APIs (direct from browser, no proxy, no Jisho):** WaniKani API v2 (`subjects`, `assignments`, `review_statistics`, `study_materials`), AniList GraphQL (public username), Tenrai v1 (Jikan-compatible MAL episode titles; Jikan public API shut down 2026-10), OpenRouter / OpenAI-compatible LLM.
 - **UI:** Preact JSX (compiled via Vite's built-in Oxc transform) + Plain Modern CSS (`styles.css`).
 - **PWA Updates:** `vite.config.js` stamps a deterministic content hash and precache asset list into `dist/sw.js`; `sw.js` waits on install until the user accepts the in-app reload prompt (preserving `localStorage` and `IndexedDB`).
 - **Storage:** `localStorage` for keys/settings/personal context; `IndexedDB` for WaniKani & AniList caches.
@@ -18,8 +18,8 @@ Lean, backendless BYOK PWA on GitHub Pages (from [`2026-12-19_idea.md`](./2026-1
 KanjiGPT/
 ├── index.html            # App shell, manifest link, loads ./app.jsx (strict CSP injected on build)
 ├── styles.css            # Plain Modern CSS
-├── app.jsx               # Preact JSX UI (Settings, Queue, Mnemonic Picker, SW update prompt)
-├── api.js                # WaniKani, AniList, LLM clients
+├── app.jsx               # Preact JSX UI (Settings, Queue, Mnemonic Picker, SW update prompt, toasts)
+├── api.js                # WaniKani, AniList, Tenrai, LLM clients
 ├── storage.js            # localStorage + IndexedDB cache
 ├── public/
 │   ├── manifest.json     # PWA manifest

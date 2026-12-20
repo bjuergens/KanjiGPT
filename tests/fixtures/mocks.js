@@ -173,7 +173,7 @@ export const ANILIST_CHARACTERS_RESPONSE = {
   },
 };
 
-export const JIKAN_EPISODES_RESPONSE = {
+export const EPISODES_RESPONSE = {
   pagination: { has_next_page: false },
   data: [
     {

@@ -2,7 +2,7 @@ import { debugLog } from "./storage.js";
 
 const WK_BASE = "https://api.wanikani.com/v2";
 const ANILIST_URL = "https://graphql.anilist.co";
-const JIKAN_BASE = "https://api.jikan.moe/v4";
+const EPISODES_BASE = "https://api.tenrai.org/v1"; // Jikan public API shut down 2026-10
 
 function stripWkMarkup(text) {
   return text
@@ -308,11 +308,11 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
   );
 }
 
-async function fetchJikanEpisodesForShow(idMal) {
-  const res = await fetch(`${JIKAN_BASE}/anime/${idMal}/episodes`, {
+async function fetchEpisodesForShow(idMal) {
+  const res = await fetch(`${EPISODES_BASE}/anime/${idMal}/episodes`, {
     headers: { Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`Jikan ${res.status}: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Tenrai ${res.status}: ${res.statusText}`);
   const json = await res.json();
   return (json.data || []).map((ep) => ({
     number: ep.mal_id,
@@ -332,7 +332,7 @@ export async function syncMediaBatch(
     .slice(0, batchSize);
 
   if (selected.length === 0) {
-    return { mediaList: list, syncedCount: 0, episodeErrors: [] };
+    return { mediaList: list, syncedCount: 0 };
   }
 
   const ids = selected.map((item) => item.id);
@@ -370,7 +370,6 @@ export async function syncMediaBatch(
   }
 
   const episodesByMediaId = new Map();
-  const episodeErrors = [];
   let fetchedAnyJikan = false;
 
   for (let idx = 0; idx < selected.length; idx += 1) {
@@ -384,26 +383,7 @@ export async function syncMediaBatch(
       await sleep(delayMs);
     }
     fetchedAnyJikan = true;
-    try {
-      const eps = await fetchJikanEpisodesForShow(item.idMal);
-      episodesByMediaId.set(item.id, eps);
-    } catch (err) {
-      debugLog("jikan", "Episode fetch failed", {
-        id: item.id,
-        idMal: item.idMal,
-        error: String(err),
-      });
-      episodeErrors.push({
-        id: item.id,
-        idMal: item.idMal,
-        title:
-          item.title?.english ||
-          item.title?.romaji ||
-          item.title?.native ||
-          `Show #${item.id}`,
-        error: err.message,
-      });
-    }
+    episodesByMediaId.set(item.id, await fetchEpisodesForShow(item.idMal));
   }
 
   const now = new Date().toISOString();
@@ -424,7 +404,6 @@ export async function syncMediaBatch(
   return {
     mediaList: updatedList,
     syncedCount: selected.length,
-    episodeErrors,
   };
 }
 

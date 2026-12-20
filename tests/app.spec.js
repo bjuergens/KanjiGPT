@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import {
   ANILIST_CHARACTERS_RESPONSE,
   ANILIST_LIST_RESPONSE,
-  JIKAN_EPISODES_RESPONSE,
+  EPISODES_RESPONSE,
   LLM_EMPTY_RESPONSE,
   LLM_RESPONSE,
   WK_ASSIGNMENTS,
@@ -101,8 +101,8 @@ async function mockApis(
     });
   });
 
-  await page.route("https://api.jikan.moe/v4/anime/*/episodes*", (route) =>
-    route.fulfill({ json: JIKAN_EPISODES_RESPONSE }),
+  await page.route("https://api.tenrai.org/v1/anime/*/episodes*", (route) =>
+    route.fulfill({ json: EPISODES_RESPONSE }),
   );
 
   await page.route("https://openrouter.ai/api/v1/chat/completions", (route) =>
@@ -157,7 +157,9 @@ test("partial save omits untouched note and empty LLM response stays blank", asy
   await page.getByRole("button", { name: "Generate Options" }).click();
   await expect(page.getByText("Kaguya-sama Confession")).toBeVisible();
   await page.getByRole("button", { name: "Save Meaning" }).first().click();
-  await expect(page.getByRole("status")).toContainText("Saved meaning note");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved meaning note" }),
+  ).toBeVisible();
   expect("reading_note" in writes[0].payload.study_material).toBe(false);
 
   llm = LLM_EMPTY_RESPONSE;
@@ -165,6 +167,24 @@ test("partial save omits untouched note and empty LLM response stays blank", asy
   await expect(
     page.getByText("No additive mnemonic found — left blank."),
   ).toBeVisible();
+});
+
+test("episode API failure aborts sync and shows error toast", async ({
+  page,
+}) => {
+  await mockApis(page);
+  await page.route("https://api.tenrai.org/v1/**", (route) =>
+    route.abort("failed"),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("AniList Username (public profile)").fill("demo-user");
+  await page.getByRole("button", { name: /Sync AniList List/ }).click();
+  await page.getByRole("button", { name: "Sync Next 10 Shows" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Sync failed:" }),
+  ).toBeVisible();
+  await expect(page.getByText("Synced 0 / 2")).toBeVisible();
 });
 
 const MIME_TYPES = {
