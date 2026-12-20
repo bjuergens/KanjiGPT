@@ -7,24 +7,10 @@
       "source": "bjuergens/aitools",
       "sourceType": "github"
     },
-    "handover": {
-      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
-      "computedHash": "3b6b5e6a7aacd0cde7d6fd0970ff2978d17844d23757336698727075c6800cf1",
-      "skillPath": "plugins/code/skills/handover/SKILL.md",
-      "source": "bjuergens/aitools",
-      "sourceType": "github"
-    },
     "judge": {
       "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
       "computedHash": "175c8f0fde3a5f68511c4937e92735b5309176a1714b2d3652285c3279f8c5dd",
       "skillPath": "plugins/general/skills/judge/SKILL.md",
-      "source": "bjuergens/aitools",
-      "sourceType": "github"
-    },
-    "orchestrate": {
-      "commit": "990db979ff1cbc560ea25cf6f5c9c662b67342b5",
-      "computedHash": "d282f561e5900170d30525233c3e41ee55fe25b7cff372a36f64c6584ff0e208",
-      "skillPath": "plugins/code/skills/orchestrate/SKILL.md",
       "source": "bjuergens/aitools",
       "sourceType": "github"
     },

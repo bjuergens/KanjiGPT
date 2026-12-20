@@ -11,5 +11,6 @@ See [`doc/2026-12-19_idea.md`](doc/2026-12-19_idea.md) and [`doc/architecture.md
 
 ## Behavior
 
-- A question is not a call to action — answer it instead of blindly starting to implement.
+- Before implementing, present the main strategies/options and wait for explicit sign-off.
+- Questions are not calls to action (except read-only exploration/research) — answer them, and ask when the desired action is unclear.
 - Ask only 1 question at a time; an ignored question is never a "yes".
