@@ -37,6 +37,7 @@ function App() {
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState(null);
   const [importText, setImportText] = useState("");
+  const [openHelp, setOpenHelp] = useState(null);
 
   useEffect(() => {
     Promise.all([cacheGet("wk.queue"), cacheGet("anilist.titles")]).then(
@@ -253,7 +254,52 @@ function App() {
         html`
           <section class="card stack" aria-label="Settings">
             <div class="field">
-              <label for="wk-token">WaniKani API v2 Token</label>
+              <div class="label-row">
+                <label for="wk-token">WaniKani API v2 Token</label>
+                <div class="label-actions">
+                  <a
+                    class="help-link"
+                    href="https://www.wanikani.com/settings/personal_access_tokens"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Get token ↗
+                  </a>
+                  <button
+                    type="button"
+                    class=${`info-btn ${openHelp === "wk" ? "active" : ""}`}
+                    aria-label="How to create a WaniKani token"
+                    aria-expanded=${openHelp === "wk"}
+                    onClick=${() => setOpenHelp(openHelp === "wk" ? null : "wk")}
+                  >
+                    i
+                  </button>
+                </div>
+              </div>
+              ${
+                openHelp === "wk" &&
+                html`
+                  <div class="help-box">
+                    <ol>
+                      <li>
+                        Open${" "}
+                        <a
+                          href="https://www.wanikani.com/settings/personal_access_tokens"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          WaniKani Personal Access Tokens
+                        </a>.
+                      </li>
+                      <li>Click <strong>Generate a new token</strong> and name it (e.g. <code>KanjiGPT</code>).</li>
+                      <li>
+                        Check only <code>study_materials:create</code> and <code>study_materials:update</code> (read access is on by default).
+                      </li>
+                      <li>Click <strong>Generate token</strong> and paste it below.</li>
+                    </ol>
+                  </div>
+                `
+              }
               <input
                 id="wk-token"
                 type="password"
@@ -262,9 +308,6 @@ function App() {
                 value=${settings.wkToken}
                 onInput=${(e) => updateSetting("wkToken", e.currentTarget.value)}
               />
-              <span class="muted">
-                Grant only <code>study_materials:create</code> and <code>study_materials:update</code> in WaniKani token settings.
-              </span>
             </div>
 
             <div class="field">
@@ -278,7 +321,55 @@ function App() {
             </div>
 
             <div class="field">
-              <label for="llm-key">LLM API Key</label>
+              <div class="label-row">
+                <label for="llm-key">LLM API Key</label>
+                <div class="label-actions">
+                  <a
+                    class="help-link"
+                    href="https://openrouter.ai/settings/keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Get key ↗
+                  </a>
+                  <button
+                    type="button"
+                    class=${`info-btn ${openHelp === "llm" ? "active" : ""}`}
+                    aria-label="How to create an LLM API key"
+                    aria-expanded=${openHelp === "llm"}
+                    onClick=${() => setOpenHelp(openHelp === "llm" ? null : "llm")}
+                  >
+                    i
+                  </button>
+                </div>
+              </div>
+              ${
+                openHelp === "llm" &&
+                html`
+                  <div class="help-box">
+                    <ol>
+                      <li>
+                        Open${" "}
+                        <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">
+                          OpenRouter Keys
+                        </a>${" "}
+                        and click <strong>Create API Key</strong> (optionally set a credit limit).
+                      </li>
+                      <li>Copy the <code>sk-or-...</code> key and paste it below.</li>
+                      <li>
+                        Using another provider? Update <strong>LLM Base URL</strong> &amp; <strong>Model</strong> (e.g.${" "}
+                        <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">
+                          OpenAI
+                        </a>${" "}
+                        or${" "}
+                        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
+                          Google AI Studio
+                        </a>).
+                      </li>
+                    </ol>
+                  </div>
+                `
+              }
               <input
                 id="llm-key"
                 type="password"

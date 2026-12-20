@@ -102,8 +102,28 @@ test("end-to-end: settings, sync, filter, generate, edit, save, and redacted deb
 
     // 1. Configure settings & sync AniList
     await page.getByRole("button", { name: "Settings" }).click();
+
+    await page
+      .getByRole("button", { name: "How to create a WaniKani token" })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "WaniKani Personal Access Tokens" }),
+    ).toHaveAttribute(
+      "href",
+      "https://www.wanikani.com/settings/personal_access_tokens",
+    );
+
+    await page
+      .getByRole("button", { name: "How to create an LLM API key" })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "OpenRouter Keys" }),
+    ).toHaveAttribute("href", "https://openrouter.ai/settings/keys");
+
     await page.getByLabel("WaniKani API v2 Token").fill("wk-secret-token-123");
-    await page.getByLabel("LLM API Key").fill("sk-or-secret-key-456");
+    await page
+      .getByLabel("LLM API Key", { exact: true })
+      .fill("sk-or-secret-key-456");
     await page
       .getByLabel("AniList Username (public profile)")
       .fill("demo-user");
