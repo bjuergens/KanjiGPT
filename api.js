@@ -526,7 +526,8 @@ export async function generateMnemonics({
     `- NEVER write generic tautological filler or restate the reading/meaning without a real hook.`,
     `  BAD example (MUST be null): "With 'にゅうりょく', remember entering with strength."`,
     `  GOOD example: concrete phonetic hook, matched anime/character/episode reference, or personal memory.`,
-    `- Plain text only (no markdown/HTML), keep each non-null note under 420 characters so it fits WaniKani & Smouldering Durtles cleanly.`,
+    `- Telegraph style: skip filler preambles ("Visualize...", "Imagine...", "Think of...", "Remember...", "Connect...", "The sound X can remind you of..."). Jump straight to the image/hook (e.g. "typing vigorously to input data with strength." not "Visualize typing vigorously to input data with strength.").`,
+    `- Plain text only (no markdown/HTML), keep each non-null note short (well under 420 characters) so it fits WaniKani & Smouldering Durtles cleanly.`,
     `Return ONLY valid JSON: {"options":[{"title":"short label","source":"anime|personal|general","reason":"1-line why this beats WK","meaning_note":"... or null","reading_note":"... or null"}]}`,
   ]
     .filter(Boolean)
