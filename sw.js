@@ -1,4 +1,4 @@
-const CACHE = "kanjigpt-v1";
+const CACHE = `kanjigpt-v1-${self.registration.scope}`;
 const ASSETS = [
   "./",
   "./index.html",

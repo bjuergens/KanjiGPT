@@ -1,0 +1,93 @@
+name: CI & Pages
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: biomejs/setup-biome@v2
+      - run: biome ci .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm test
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 5
+
+  stage-pages:
+    needs: [lint, test]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main (production)
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          path: _main
+
+      - name: Checkout branch (staging)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/checkout@v6
+        with:
+          path: _staging
+
+      - name: Assemble _site (prod at /, staging at /staging/)
+        shell: bash
+        run: |
+          mkdir -p _site _site/staging
+          APP_FILES=(index.html styles.css manifest.json sw.js app.js api.js storage.js)
+          for f in "${APP_FILES[@]}"; do
+            [ -f "_main/$f" ] && cp "_main/$f" "_site/$f"
+          done
+          SRC="_main"
+          if [ -d "_staging" ]; then
+            SRC="_staging"
+          fi
+          for f in "${APP_FILES[@]}"; do
+            [ -f "$SRC/$f" ] && cp "$SRC/$f" "_site/staging/$f"
+          done
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: stage-pages
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - id: deployment
+        uses: actions/deploy-pages@v4
