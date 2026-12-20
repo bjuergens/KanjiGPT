@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import {
   ANILIST_CHARACTERS_RESPONSE,
   ANILIST_LIST_RESPONSE,
-  JIKAN_EPISODES_RESPONSE,
+  EPISODES_RESPONSE,
   LLM_EMPTY_RESPONSE,
   LLM_RESPONSE,
   WK_ASSIGNMENTS,
@@ -13,6 +13,8 @@ import {
   WK_REVIEW_STATS,
   WK_STUDY_MATERIALS,
   WK_SUBJECTS,
+  WK_UPCOMING_SUBJECTS,
+  WK_USER,
 } from "./fixtures/mocks.js";
 
 function attachDiagnostics(page) {
@@ -50,6 +52,7 @@ async function mockApis(
     const url = new URL(route.request().url());
     const method = route.request().method();
 
+    if (url.pathname.endsWith("/user")) return route.fulfill({ json: WK_USER });
     if (url.pathname.endsWith("/assignments"))
       return route.fulfill({ json: WK_ASSIGNMENTS });
     if (url.pathname.endsWith("/review_statistics"))
@@ -64,6 +67,9 @@ async function mockApis(
       });
     }
     if (url.pathname.endsWith("/subjects")) {
+      if (url.searchParams.get("levels")) {
+        return route.fulfill({ json: WK_UPCOMING_SUBJECTS });
+      }
       const ids = url.searchParams.get("ids") || "";
       return route.fulfill({
         json:
@@ -101,8 +107,8 @@ async function mockApis(
     });
   });
 
-  await page.route("https://api.jikan.moe/v4/anime/*/episodes*", (route) =>
-    route.fulfill({ json: JIKAN_EPISODES_RESPONSE }),
+  await page.route("https://api.tenrai.org/v1/anime/*/episodes*", (route) =>
+    route.fulfill({ json: EPISODES_RESPONSE }),
   );
 
   await page.route("https://openrouter.ai/api/v1/chat/completions", (route) =>
@@ -157,7 +163,9 @@ test("partial save omits untouched note and empty LLM response stays blank", asy
   await page.getByRole("button", { name: "Generate Options" }).click();
   await expect(page.getByText("Kaguya-sama Confession")).toBeVisible();
   await page.getByRole("button", { name: "Save Meaning" }).first().click();
-  await expect(page.getByRole("status")).toContainText("Saved meaning note");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved meaning note" }),
+  ).toBeVisible();
   expect("reading_note" in writes[0].payload.study_material).toBe(false);
 
   llm = LLM_EMPTY_RESPONSE;
@@ -165,6 +173,44 @@ test("partial save omits untouched note and empty LLM response stays blank", asy
   await expect(
     page.getByText("No additive mnemonic found — left blank."),
   ).toBeVisible();
+});
+
+test("episode API failure aborts sync and shows error toast", async ({
+  page,
+}) => {
+  await mockApis(page);
+  await page.route("https://api.tenrai.org/v1/**", (route) =>
+    route.abort("failed"),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("AniList Username (public profile)").fill("demo-user");
+  await page.getByRole("button", { name: /Sync AniList List/ }).click();
+  await page.getByRole("button", { name: "Sync Next 10 Shows" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Sync failed:" }),
+  ).toBeVisible();
+  await expect(page.getByText("Synced 0 / 2")).toBeVisible();
+});
+
+test("upcoming lessons from current and next level appear in queue and filter", async ({
+  page,
+}) => {
+  await mockApis(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("WaniKani API v2 Token").fill("wk-token");
+  await page.getByRole("button", { name: /Queue/ }).click();
+  await page.getByRole("button", { name: "Sync WaniKani" }).click();
+
+  // 2 active + 2 upcoming (duplicate started subject 1001 deduplicated)
+  const cards = page.locator("article.card .jp");
+  await expect(cards).toHaveText(["告", "熊", "白", "告白"]);
+  await expect(page.getByText("Lv 14 · upcoming")).toBeVisible();
+  await expect(page.getByText("Lv 15 · upcoming")).toBeVisible();
+
+  await page.getByRole("button", { name: "Upcoming" }).click();
+  await expect(cards).toHaveText(["白", "告白"]);
 });
 
 const MIME_TYPES = {
@@ -256,7 +302,7 @@ test("service worker update banner prompts reload and preserves localStorage + I
     await page.getByLabel("Personal Context").fill("Keep me across reloads.");
     await page.getByRole("button", { name: /Queue/ }).click();
     await page.getByRole("button", { name: "Sync WaniKani" }).click();
-    await expect(page.getByText("告")).toBeVisible();
+    await expect(page.getByText("告", { exact: true })).toBeVisible();
 
     // Publish a newer stamped sw.js (different BUILD_ID) on the server
     server.setBuildId("v2-test-build");
@@ -287,7 +333,7 @@ test("service worker update banner prompts reload and preserves localStorage + I
     expect(cacheKeys.filter((k) => k.startsWith("kanjigpt-"))).toHaveLength(1);
 
     // Verify IndexedDB API cache and localStorage settings survived reload
-    await expect(page.getByText("告")).toBeVisible();
+    await expect(page.getByText("告", { exact: true })).toBeVisible();
     await expect(page.getByText("熊")).toBeVisible();
     await page.getByRole("button", { name: "Settings" }).click();
     await expect(page.getByLabel("WaniKani API v2 Token")).toHaveValue(

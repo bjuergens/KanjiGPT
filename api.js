@@ -2,7 +2,7 @@ import { debugLog } from "./storage.js";
 
 const WK_BASE = "https://api.wanikani.com/v2";
 const ANILIST_URL = "https://graphql.anilist.co";
-const JIKAN_BASE = "https://api.jikan.moe/v4";
+const EPISODES_BASE = "https://api.tenrai.org/v1"; // Jikan public API shut down 2026-10
 
 function stripWkMarkup(text) {
   return text
@@ -58,7 +58,8 @@ async function wkPaginate(path, token, maxPages = 5) {
 }
 
 export async function fetchWaniKaniQueue(token) {
-  const [assignments, stats, materials] = await Promise.all([
+  const [user, assignments, stats, materials] = await Promise.all([
+    wkRequest("/user", token),
     wkPaginate(
       "/assignments?subject_types=vocabulary,kana_vocabulary,kanji&started=true&burned=false",
       token,
@@ -76,6 +77,12 @@ export async function fetchWaniKaniQueue(token) {
     ),
   ]);
 
+  const level = user?.data?.level;
+  if (!Number.isInteger(level)) {
+    throw new Error("WaniKani /user response missing level");
+  }
+  const upcomingLevels = level < 60 ? `${level},${level + 1}` : `${level}`;
+
   const statBySubject = new Map(stats.map((s) => [s.data.subject_id, s.data]));
   const materialBySubject = new Map(
     materials.map((m) => [
@@ -88,16 +95,22 @@ export async function fetchWaniKaniQueue(token) {
     ]),
   );
 
-  const ids = [...new Set(assignments.map((a) => a.data.subject_id))].slice(
-    0,
-    200,
-  );
-  if (ids.length === 0) return [];
+  const startedIds = [...new Set(assignments.map((a) => a.data.subject_id))];
+  const ids = startedIds.slice(0, 200);
+  const [subjects, upcomingSubjects] = await Promise.all([
+    ids.length ? wkPaginate(`/subjects?ids=${ids.join(",")}`, token, 2) : [],
+    wkPaginate(
+      `/subjects?levels=${upcomingLevels}&types=vocabulary,kana_vocabulary,kanji`,
+      token,
+      2,
+    ),
+  ]);
 
-  const subjects = await wkPaginate(`/subjects?ids=${ids.join(",")}`, token, 2);
+  const allPrimary = [...subjects, ...upcomingSubjects];
+  const knownIds = new Set(allPrimary.map((s) => s.id));
   const compIds = [
-    ...new Set(subjects.flatMap((s) => s.data.component_subject_ids || [])),
-  ].filter((id) => !ids.includes(id));
+    ...new Set(allPrimary.flatMap((s) => s.data.component_subject_ids || [])),
+  ].filter((id) => !knownIds.has(id));
   const compSubjects = compIds.length
     ? await wkPaginate(
         `/subjects?ids=${compIds.slice(0, 200).join(",")}`,
@@ -107,55 +120,67 @@ export async function fetchWaniKaniQueue(token) {
     : [];
 
   const subjectById = new Map(
-    [...subjects, ...compSubjects].map((s) => [s.id, s]),
+    [...allPrimary, ...compSubjects].map((s) => [s.id, s]),
   );
 
-  return assignments
-    .map((a) => {
-      const s = subjectById.get(a.data.subject_id);
-      if (!s) return null;
-      const stat = statBySubject.get(s.id);
-      const meanings = (s.data.meanings || []).map((m) => m.meaning);
-      const readings = (s.data.readings || []).map((r) => r.reading);
-      const components = (s.data.component_subject_ids || [])
+  const toQueueItem = (s, { srsStage = 0, isUpcoming = false } = {}) => {
+    const stat = isUpcoming ? null : statBySubject.get(s.id);
+    const meaningIncorrect = stat?.meaning_incorrect || 0;
+    const readingIncorrect = stat?.reading_incorrect || 0;
+    const percentageCorrect = stat?.percentage_correct ?? 100;
+    const isMistake =
+      Boolean(stat) || meaningIncorrect > 0 || readingIncorrect > 0;
+
+    return {
+      id: s.id,
+      type: s.object,
+      characters: s.data.characters || s.data.slug,
+      level: s.data.level,
+      meanings: (s.data.meanings || []).map((m) => m.meaning),
+      readings: (s.data.readings || []).map((r) => r.reading),
+      components: (s.data.component_subject_ids || [])
         .map((cid) => subjectById.get(cid))
         .filter(Boolean)
         .map((c) => ({
           characters: c.data.characters || c.data.slug,
           meaning: c.data.meanings?.[0]?.meaning || "",
-        }));
-      const meaningIncorrect = stat?.meaning_incorrect || 0;
-      const readingIncorrect = stat?.reading_incorrect || 0;
-      const percentageCorrect = stat?.percentage_correct ?? 100;
-      const isMistake =
-        Boolean(stat) || meaningIncorrect > 0 || readingIncorrect > 0;
+        })),
+      meaningMnemonic: stripWkMarkup(s.data.meaning_mnemonic || ""),
+      readingMnemonic: stripWkMarkup(s.data.reading_mnemonic || ""),
+      meaningHint: stripWkMarkup(s.data.meaning_hint || ""),
+      readingHint: stripWkMarkup(s.data.reading_hint || ""),
+      srsStage,
+      percentageCorrect,
+      meaningIncorrect,
+      readingIncorrect,
+      isMistake,
+      isUpcoming,
+      studyMaterial: materialBySubject.get(s.id) || null,
+    };
+  };
 
-      return {
-        id: s.id,
-        type: s.object,
-        characters: s.data.characters || s.data.slug,
-        level: s.data.level,
-        meanings,
-        readings,
-        components,
-        meaningMnemonic: stripWkMarkup(s.data.meaning_mnemonic || ""),
-        readingMnemonic: stripWkMarkup(s.data.reading_mnemonic || ""),
-        meaningHint: stripWkMarkup(s.data.meaning_hint || ""),
-        readingHint: stripWkMarkup(s.data.reading_hint || ""),
-        srsStage: a.data.srs_stage,
-        percentageCorrect,
-        meaningIncorrect,
-        readingIncorrect,
-        isMistake,
-        studyMaterial: materialBySubject.get(s.id) || null,
-      };
+  const startedIdSet = new Set(startedIds);
+  const activeItems = assignments
+    .map((a) => {
+      const s = subjectById.get(a.data.subject_id);
+      return s ? toQueueItem(s, { srsStage: a.data.srs_stage }) : null;
     })
-    .filter(Boolean)
-    .sort(
-      (a, b) =>
-        Number(b.isMistake) - Number(a.isMistake) ||
-        a.percentageCorrect - b.percentageCorrect,
-    );
+    .filter(Boolean);
+
+  const upcomingItems = upcomingSubjects
+    .filter((s) => !startedIdSet.has(s.id) && !s.data.hidden_at)
+    .map((s) => toQueueItem(s, { isUpcoming: true }));
+
+  return [...activeItems, ...upcomingItems].sort(
+    (a, b) =>
+      Number(a.isUpcoming) - Number(b.isUpcoming) ||
+      (a.isUpcoming
+        ? a.level - b.level ||
+          Number(a.type !== "kanji") - Number(b.type !== "kanji") ||
+          a.id - b.id
+        : Number(b.isMistake) - Number(a.isMistake) ||
+          a.percentageCorrect - b.percentageCorrect),
+  );
 }
 
 export async function saveStudyMaterial(
@@ -308,11 +333,11 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
   );
 }
 
-async function fetchJikanEpisodesForShow(idMal) {
-  const res = await fetch(`${JIKAN_BASE}/anime/${idMal}/episodes`, {
+async function fetchEpisodesForShow(idMal) {
+  const res = await fetch(`${EPISODES_BASE}/anime/${idMal}/episodes`, {
     headers: { Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`Jikan ${res.status}: ${res.statusText}`);
+  if (!res.ok) throw new Error(`Tenrai ${res.status}: ${res.statusText}`);
   const json = await res.json();
   return (json.data || []).map((ep) => ({
     number: ep.mal_id,
@@ -332,7 +357,7 @@ export async function syncMediaBatch(
     .slice(0, batchSize);
 
   if (selected.length === 0) {
-    return { mediaList: list, syncedCount: 0, episodeErrors: [] };
+    return { mediaList: list, syncedCount: 0 };
   }
 
   const ids = selected.map((item) => item.id);
@@ -370,7 +395,6 @@ export async function syncMediaBatch(
   }
 
   const episodesByMediaId = new Map();
-  const episodeErrors = [];
   let fetchedAnyJikan = false;
 
   for (let idx = 0; idx < selected.length; idx += 1) {
@@ -384,26 +408,7 @@ export async function syncMediaBatch(
       await sleep(delayMs);
     }
     fetchedAnyJikan = true;
-    try {
-      const eps = await fetchJikanEpisodesForShow(item.idMal);
-      episodesByMediaId.set(item.id, eps);
-    } catch (err) {
-      debugLog("jikan", "Episode fetch failed", {
-        id: item.id,
-        idMal: item.idMal,
-        error: String(err),
-      });
-      episodeErrors.push({
-        id: item.id,
-        idMal: item.idMal,
-        title:
-          item.title?.english ||
-          item.title?.romaji ||
-          item.title?.native ||
-          `Show #${item.id}`,
-        error: err.message,
-      });
-    }
+    episodesByMediaId.set(item.id, await fetchEpisodesForShow(item.idMal));
   }
 
   const now = new Date().toISOString();
@@ -424,7 +429,6 @@ export async function syncMediaBatch(
   return {
     mediaList: updatedList,
     syncedCount: selected.length,
-    episodeErrors,
   };
 }
 

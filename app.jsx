@@ -32,7 +32,7 @@ function App() {
   const [options, setOptions] = useState([]);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [busy, setBusy] = useState("");
-  const [status, setStatus] = useState(null);
+  const [toasts, setToasts] = useState([]);
   const [importText, setImportText] = useState("");
   const [openHelp, setOpenHelp] = useState(null);
   const [waitingWorker, setWaitingWorker] = useState(null);
@@ -44,6 +44,20 @@ function App() {
   const acceptedUpdateRef = useRef(false);
   const reloadingRef = useRef(false);
   const lastUpdateCheckRef = useRef(0);
+  const toastIdRef = useRef(0);
+
+  function dismissToast(id) {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  // Shows a toast; null is ignored so legacy "clear status" calls are no-ops.
+  function setStatus(status) {
+    if (!status?.text) return;
+    toastIdRef.current += 1;
+    const id = toastIdRef.current;
+    setToasts((prev) => [...prev.slice(-3), { id, ...status }]);
+    setTimeout(() => dismissToast(id), status.kind === "ok" ? 4000 : 8000);
+  }
 
   useEffect(() => {
     Promise.all([cacheGet("wk.queue"), cacheGet("anilist.media")]).then(
@@ -188,6 +202,7 @@ function App() {
     const q = search.trim().toLowerCase();
     return queue.filter((item) => {
       if (filter === "mistakes" && !item.isMistake) return false;
+      if (filter === "upcoming" && !item.isUpcoming) return false;
       if (filter === "kanji" && item.type !== "kanji") return false;
       if (filter === "vocab" && item.type === "kanji") return false;
       if (!q) return true;
@@ -300,13 +315,11 @@ function App() {
       return;
     }
     setBusy("sync-al-batch");
-    setStatus(null);
     try {
-      const {
-        mediaList: nextList,
-        syncedCount,
-        episodeErrors,
-      } = await syncMediaBatch(mediaList, { batchSize: 10 });
+      const { mediaList: nextList, syncedCount } = await syncMediaBatch(
+        mediaList,
+        { batchSize: 10 },
+      );
       if (syncedCount === 0) {
         setStatus({
           kind: "ok",
@@ -316,20 +329,13 @@ function App() {
       }
       setMediaList(nextList);
       await cacheSet("anilist.media", nextList);
-      if (episodeErrors.length > 0) {
-        setStatus({
-          kind: "warn",
-          text: `Synced ${syncedCount} shows (${episodeErrors.length} episode fetch error${episodeErrors.length === 1 ? "" : "s"}).`,
-        });
-      } else {
-        setStatus({
-          kind: "ok",
-          text: `Synced characters & episodes for ${syncedCount} shows.`,
-        });
-      }
+      setStatus({
+        kind: "ok",
+        text: `Synced characters & episodes for ${syncedCount} shows.`,
+      });
     } catch (err) {
       debugLog("ui", "AniList batch sync failed", { error: String(err) });
-      setStatus({ kind: "error", text: err.message });
+      setStatus({ kind: "error", text: `Sync failed: ${err.message}` });
     } finally {
       setBusy("");
     }
@@ -533,11 +539,25 @@ function App() {
         </section>
       )}
 
-      {status && (
-        <div class={`banner ${status.kind}`} role="status">
-          {status.text}
-        </div>
-      )}
+      <div class="toasts">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            class={`toast ${t.kind}`}
+            role={t.kind === "error" ? "alert" : "status"}
+          >
+            <span>{t.text}</span>
+            <button
+              type="button"
+              class="toast-close"
+              aria-label="Dismiss"
+              onClick={() => dismissToast(t.id)}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
 
       {tab === "settings" && (
         <section class="card stack" aria-label="Settings">
@@ -782,6 +802,7 @@ function App() {
                 {[
                   ["all", "All"],
                   ["mistakes", "Mistakes"],
+                  ["upcoming", "Upcoming"],
                   ["kanji", "Kanji"],
                   ["vocab", "Vocab"],
                 ].map(([id, label]) => (
@@ -831,6 +852,11 @@ function App() {
                     {item.isMistake && (
                       <span class="badge mistake">
                         {item.percentageCorrect}%
+                      </span>
+                    )}
+                    {item.isUpcoming && (
+                      <span class="badge upcoming">
+                        Lv {item.level} · upcoming
                       </span>
                     )}
                     {(item.studyMaterial?.meaningNote ||
