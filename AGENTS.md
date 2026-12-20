@@ -13,3 +13,4 @@ See [`doc/2026-12-19_idea.md`](doc/2026-12-19_idea.md) and [`doc/architecture.md
 
 - A question is not a call to action — answer it instead of blindly starting to implement.
 - Ask only 1 question at a time; an ignored question is never a "yes".
+- **Antigravity workflow:** Work on a feature branch and leave changes uncommitted for review unless asked to commit/push. When pushing, include the staging URL (`https://bjuergens.github.io/KanjiGPT/staging/`) and an ETA for the deploy.
