@@ -20,7 +20,7 @@ When reviewing code, read [`REVIEW.md`](REVIEW.md). Never read `REVIEW.md` when 
 
 ## Behavior
 
-- Before implementing, present the main strategies/options and wait for explicit sign-off.
+- Before implementing, present the main strategies/options, estimate their impact on LOC/complexity, and wait for explicit sign-off.
 - Questions are not calls to action (except read-only exploration/research) — answer them, and ask when the desired action is unclear.
 - Ask only 1 question at a time; an ignored question is never a "yes".
 - **Fail fast & loud:** No self-healing, silent fallbacks, or masking errors — surface failures directly.

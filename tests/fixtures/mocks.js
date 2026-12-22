@@ -132,6 +132,8 @@ export const ANILIST_LIST_RESPONSE = {
           entries: [
             {
               score: 95,
+              updatedAt: 1700000000,
+              completedAt: { year: 2024, month: 5, day: 12 },
               media: {
                 id: 101921,
                 idMal: 37999,
@@ -153,6 +155,8 @@ export const ANILIST_LIST_RESPONSE = {
           entries: [
             {
               score: 80,
+              updatedAt: 1710000000,
+              completedAt: { year: 2025, month: 1, day: 10 },
               media: {
                 id: 30001,
                 idMal: 100,
@@ -178,17 +182,25 @@ export const ANILIST_CHARACTERS_RESPONSE = {
         {
           id: 101921,
           characters: {
-            nodes: [
+            edges: [
               {
-                name: {
-                  native: "告人",
-                  full: "Akito",
+                role: "MAIN",
+                node: {
+                  name: {
+                    native: "告人",
+                    full: "Akito",
+                  },
+                  favourites: 1250,
                 },
               },
               {
-                name: {
-                  native: "四宮かぐや",
-                  full: "Kaguya Shinomiya",
+                role: "MAIN",
+                node: {
+                  name: {
+                    native: "四宮かぐや",
+                    full: "Kaguya Shinomiya",
+                  },
+                  favourites: 25000,
                 },
               },
             ],
@@ -197,11 +209,15 @@ export const ANILIST_CHARACTERS_RESPONSE = {
         {
           id: 30001,
           characters: {
-            nodes: [
+            edges: [
               {
-                name: {
-                  native: "熊吉",
-                  full: "Kumakichi",
+                role: "SUPPORTING",
+                node: {
+                  name: {
+                    native: "熊吉",
+                    full: "Kumakichi",
+                  },
+                  favourites: 42,
                 },
               },
             ],
