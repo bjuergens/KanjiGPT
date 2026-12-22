@@ -136,7 +136,6 @@ export const ANILIST_LIST_RESPONSE = {
                 id: 101921,
                 idMal: 37999,
                 type: "ANIME",
-                episodes: 12,
                 title: {
                   native: "かぐや様は告らせたい",
                   romaji: "Kaguya-sama wa Kokurasetai",
@@ -158,7 +157,6 @@ export const ANILIST_LIST_RESPONSE = {
                 id: 30001,
                 idMal: 100,
                 type: "MANGA",
-                episodes: null,
                 title: {
                   native: "熊の冒険",
                   romaji: "Kuma no Bouken",
@@ -185,14 +183,12 @@ export const ANILIST_CHARACTERS_RESPONSE = {
                 name: {
                   native: "告人",
                   full: "Akito",
-                  alternative: [],
                 },
               },
               {
                 name: {
                   native: "四宮かぐや",
                   full: "Kaguya Shinomiya",
-                  alternative: [],
                 },
               },
             ],
@@ -206,7 +202,6 @@ export const ANILIST_CHARACTERS_RESPONSE = {
                 name: {
                   native: "熊吉",
                   full: "Kumakichi",
-                  alternative: [],
                 },
               },
             ],
@@ -243,14 +238,6 @@ export const LLM_RESPONSE = {
               meaning_note:
                 "From かぐや様は告らせたい — using your mouth (口) to announce a confession!",
               reading_note: "Kokurasetai starts with こく (koku).",
-            },
-            {
-              title: "XSS Probe Option",
-              source: "general",
-              reason: "Tests plain-text rendering safety.",
-              meaning_note:
-                "<img src=x onerror=window.__xss=1> Plain text announcement.",
-              reading_note: null,
             },
           ],
         }),

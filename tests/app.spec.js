@@ -17,7 +17,9 @@ import {
   WK_USER,
 } from "./fixtures/mocks.js";
 
-function attachDiagnostics(page) {
+const diagnostics = new WeakMap();
+
+test.beforeEach(({ page }) => {
   const events = [];
   const pageErrors = [];
   page.on("console", (msg) =>
@@ -28,19 +30,37 @@ function attachDiagnostics(page) {
     events.push(line);
     pageErrors.push(line);
   });
-  return {
-    pageErrors,
-    async dumpOnFailure(testInfo) {
-      if (testInfo.status === testInfo.expectedStatus) return;
+  page.on("response", (res) => {
+    if (res.status() >= 400) {
+      events.push(
+        `[http ${res.status()}] ${res.request().method()} ${res.url()}`,
+      );
+    }
+  });
+  diagnostics.set(page, { events, pageErrors });
+});
+
+test.afterEach(async ({ page }, testInfo) => {
+  const diag = diagnostics.get(page);
+  if (!diag) return;
+  try {
+    if (testInfo.status === testInfo.expectedStatus) {
+      expect(diag.pageErrors).toEqual([]);
+    }
+  } finally {
+    if (
+      testInfo.status !== testInfo.expectedStatus ||
+      diag.pageErrors.length > 0
+    ) {
       const appLog = await page
         .evaluate(() => window.__debugLog?.() ?? "(none)")
         .catch(() => "(unavailable)");
-      console.error(
-        `\n--- Playwright Diagnostics (${testInfo.title}) ---\n${events.join("\n")}\n--- __debugLog ---\n${appLog}\n`,
+      console.log(
+        `\n--- Playwright Diagnostics (${testInfo.title}) ---\n${diag.events.join("\n")}\n--- __debugLog ---\n${appLog}\n`,
       );
-    },
-  };
-}
+    }
+  }
+});
 
 async function mockApis(
   page,
@@ -268,8 +288,7 @@ async function startDistServer() {
 
 test("service worker update banner prompts reload and preserves localStorage + IndexedDB", async ({
   page,
-}, testInfo) => {
-  const diag = attachDiagnostics(page);
+}) => {
   await mockApis(page);
   const server = await startDistServer();
 
@@ -342,10 +361,7 @@ test("service worker update banner prompts reload and preserves localStorage + I
     await expect(page.getByLabel("Personal Context")).toHaveValue(
       "Keep me across reloads.",
     );
-
-    expect(diag.pageErrors).toEqual([]);
   } finally {
     await server.close();
-    await diag.dumpOnFailure(testInfo);
   }
 });

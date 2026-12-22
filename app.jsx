@@ -121,7 +121,11 @@ function App() {
         return;
       }
       lastUpdateCheckRef.current = now;
-      reg.update().catch(() => {});
+      reg.update().catch((err) => {
+        debugLog("sw", "Background update check failed", {
+          error: String(err),
+        });
+      });
     };
 
     const onVisibilityChange = () => {
@@ -233,11 +237,18 @@ function App() {
   }
 
   async function handleCheckForUpdates() {
-    const reg = swRegRef.current;
-    if (!reg) {
+    if (!import.meta.env.PROD) {
       setStatus({
         kind: "ok",
         text: "Update checks are available in production builds.",
+      });
+      return;
+    }
+    const reg = swRegRef.current;
+    if (!reg) {
+      setStatus({
+        kind: "error",
+        text: "Service worker unavailable — cannot check for updates.",
       });
       return;
     }
@@ -419,7 +430,6 @@ function App() {
       const saved = await saveStudyMaterial(
         settings.wkToken.trim(),
         selectedItem.id,
-        selectedItem.studyMaterial?.id || null,
         fields,
       );
       const nextQueue = queue.map((item) => {

@@ -128,8 +128,7 @@ export async function fetchWaniKaniQueue(token) {
     const meaningIncorrect = stat?.meaning_incorrect || 0;
     const readingIncorrect = stat?.reading_incorrect || 0;
     const percentageCorrect = stat?.percentage_correct ?? 100;
-    const isMistake =
-      Boolean(stat) || meaningIncorrect > 0 || readingIncorrect > 0;
+    const isMistake = Boolean(stat);
 
     return {
       id: s.id,
@@ -186,7 +185,6 @@ export async function fetchWaniKaniQueue(token) {
 export async function saveStudyMaterial(
   token,
   subjectId,
-  _existingId,
   { meaningNote, readingNote } = {},
 ) {
   if (meaningNote === undefined && readingNote === undefined) {
@@ -265,7 +263,6 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
               id
               idMal
               type
-              episodes
               title { romaji native english }
             }
           }
@@ -279,7 +276,6 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
               id
               idMal
               type
-              episodes
               title { romaji native english }
             }
           }
@@ -290,9 +286,7 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
   const json = await aniListGraphQL(query, { userName }, "POST list");
 
   const existingById = new Map(
-    (Array.isArray(existingMedia) ? existingMedia : [])
-      .filter((m) => m && m.id != null)
-      .map((m) => [m.id, m]),
+    existingMedia.filter((m) => m && m.id != null).map((m) => [m.id, m]),
   );
 
   const byId = new Map();
@@ -309,7 +303,6 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
           id: media.id,
           idMal: media.idMal ?? null,
           type: media.type || fallbackType,
-          episodes: media.episodes ?? null,
           score,
           title: {
             native: media.title?.native || "",
@@ -349,15 +342,14 @@ async function fetchEpisodesForShow(idMal) {
 
 export async function syncMediaBatch(
   mediaList,
-  { batchSize = 10, delayMs = 350, onProgress } = {},
+  { batchSize = 10, delayMs = 350 } = {},
 ) {
-  const list = Array.isArray(mediaList) ? mediaList : [];
-  const selected = list
+  const selected = mediaList
     .filter((item) => !item.syncedAt || item.stale)
     .slice(0, batchSize);
 
   if (selected.length === 0) {
-    return { mediaList: list, syncedCount: 0 };
+    return { mediaList, syncedCount: 0 };
   }
 
   const ids = selected.map((item) => item.id);
@@ -368,7 +360,7 @@ export async function syncMediaBatch(
           id
           characters(sort: ROLE, perPage: 25) {
             nodes {
-              name { native full alternative }
+              name { native full }
             }
           }
         }
@@ -387,9 +379,6 @@ export async function syncMediaBatch(
     const chars = (m.characters?.nodes || []).map((node) => ({
       native: node.name?.native || "",
       full: node.name?.full || "",
-      alternative: Array.isArray(node.name?.alternative)
-        ? node.name.alternative.filter(Boolean)
-        : [],
     }));
     charsByMediaId.set(m.id, chars);
   }
@@ -399,7 +388,6 @@ export async function syncMediaBatch(
 
   for (let idx = 0; idx < selected.length; idx += 1) {
     const item = selected[idx];
-    onProgress?.({ current: idx + 1, total: selected.length, item });
     if (item.type !== "ANIME" || !item.idMal) {
       episodesByMediaId.set(item.id, []);
       continue;
@@ -413,7 +401,7 @@ export async function syncMediaBatch(
 
   const now = new Date().toISOString();
   const selectedIds = new Set(ids);
-  const updatedList = list.map((item) => {
+  const updatedList = mediaList.map((item) => {
     if (!selectedIds.has(item.id)) return item;
     return {
       ...item,
