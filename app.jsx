@@ -21,11 +21,10 @@ import {
 const NOTE_LIMIT = 450;
 const UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
 
-const ROLE_WEIGHT = { MAIN: 3, SUPPORTING: 2, BACKGROUND: 1 };
-const ROLE_LABEL = {
-  MAIN: "Main",
-  SUPPORTING: "Supporting",
-  BACKGROUND: "Background",
+const ROLE = {
+  MAIN: [3, "Main", "upcoming"],
+  SUPPORTING: [2, "Supporting", "vocab"],
+  BACKGROUND: [1, "Background", "media-type"],
 };
 const MATCH_SORTS = [
   ["smart", "Smart"],
@@ -35,9 +34,7 @@ const MATCH_SORTS = [
   ["favourites", "Favs"],
   ["recent", "Recent"],
 ];
-
-const formatCount = (n) =>
-  n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+const compactNumber = new Intl.NumberFormat("en", { notation: "compact" });
 
 function formatMatchSnippet(kind, e) {
   if (kind === "show") {
@@ -55,28 +52,26 @@ function formatMatchSnippet(kind, e) {
 }
 
 function sortMatchList(items, sortKey, { scoreScale, maxRecent }) {
+  const roleWeight = (r) => ROLE[r]?.[0] ?? 0;
   const smart = (x) =>
-    ((x.score || 0) / scoreScale) * 40 +
+    (x.score / scoreScale) * 40 +
     (x.role === "MAIN" ? 30 : x.role === "SUPPORTING" ? 15 : 0) +
     (x.favourites ? Math.min(15, Math.log10(x.favourites + 1) * 5) : 0) +
     Math.max(0, 20 - Math.max(0, x.nameLen - 2) * 2) +
-    (maxRecent > 0 && x.recentAt ? (x.recentAt / maxRecent) * 5 : 0);
+    (maxRecent > 0 ? (x.recentAt / maxRecent) * 5 : 0);
 
   const by = {
-    score: (a, b) => (b.score || 0) - (a.score || 0) || a.nameLen - b.nameLen,
-    length: (a, b) => a.nameLen - b.nameLen || (b.score || 0) - (a.score || 0),
+    score: (a, b) => b.score - a.score || a.nameLen - b.nameLen,
+    length: (a, b) => a.nameLen - b.nameLen || b.score - a.score,
     role: (a, b) =>
-      (ROLE_WEIGHT[b.role] || 0) - (ROLE_WEIGHT[a.role] || 0) ||
-      (b.favourites || 0) - (a.favourites || 0) ||
-      (b.score || 0) - (a.score || 0),
-    favourites: (a, b) =>
-      (b.favourites || 0) - (a.favourites || 0) ||
-      (b.score || 0) - (a.score || 0),
-    recent: (a, b) =>
-      (b.recentAt || 0) - (a.recentAt || 0) || (b.score || 0) - (a.score || 0),
+      roleWeight(b.role) - roleWeight(a.role) ||
+      b.favourites - a.favourites ||
+      b.score - a.score,
+    favourites: (a, b) => b.favourites - a.favourites || b.score - a.score,
+    recent: (a, b) => b.recentAt - a.recentAt || b.score - a.score,
     smart: (a, b) => smart(b) - smart(a) || a.nameLen - b.nameLen,
   };
-  return [...items].sort(by[sortKey] || by.smart);
+  return [...items].sort(by[sortKey]);
 }
 
 function MatchRow({ label, sub, badges, onInsert }) {
@@ -504,18 +499,9 @@ function App() {
 
   function handleInsertMatch(target, kind, entry) {
     const snippet = formatMatchSnippet(kind, entry);
-    if (!snippet) return;
-    if (target === "meaning") {
-      setDraftMeaning((prev) =>
-        prev.trim() ? `${prev.trim()}\n${snippet}` : snippet,
-      );
-      setStatus({ kind: "ok", text: "Added to meaning note draft." });
-    } else {
-      setDraftReading((prev) =>
-        prev.trim() ? `${prev.trim()}\n${snippet}` : snippet,
-      );
-      setStatus({ kind: "ok", text: "Added to reading note draft." });
-    }
+    const setDraft = target === "meaning" ? setDraftMeaning : setDraftReading;
+    setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
+    setStatus({ kind: "ok", text: `Added to ${target} note draft.` });
   }
 
   async function persistStudyMaterial(fields, busyKey, label) {
@@ -679,6 +665,13 @@ function App() {
       setStatus({ kind: "error", text: err.message });
     }
   }
+
+  const draftDirty =
+    Boolean(selectedItem) &&
+    (draftMeaning.trim() !==
+      (selectedItem.studyMaterial?.meaningNote || "").trim() ||
+      draftReading.trim() !==
+        (selectedItem.studyMaterial?.readingNote || "").trim());
 
   return (
     <main class="shell">
@@ -1133,30 +1126,21 @@ function App() {
                   </div>
                 ))}
               </div>
-              {(() => {
-                const dirty =
-                  draftMeaning.trim() !==
-                    (selectedItem.studyMaterial?.meaningNote || "").trim() ||
-                  draftReading.trim() !==
-                    (selectedItem.studyMaterial?.readingNote || "").trim();
-                return (
-                  <div class="spread">
-                    <span class="muted">
-                      {dirty
-                        ? "Unsaved changes"
-                        : "Tap +M / +R below to insert a match."}
-                    </span>
-                    <button
-                      type="button"
-                      class={dirty ? "primary" : ""}
-                      disabled={!dirty || busy === "save-draft"}
-                      onClick={handleSaveDrafts}
-                    >
-                      {busy === "save-draft" ? "Saving..." : "Save Notes"}
-                    </button>
-                  </div>
-                );
-              })()}
+              <div class="spread">
+                <span class="muted">
+                  {draftDirty
+                    ? "Unsaved changes"
+                    : "Tap +M / +R below to insert a match."}
+                </span>
+                <button
+                  type="button"
+                  class={draftDirty ? "primary" : ""}
+                  disabled={!draftDirty || busy === "save-draft"}
+                  onClick={handleSaveDrafts}
+                >
+                  {busy === "save-draft" ? "Saving..." : "Save Notes"}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1211,14 +1195,11 @@ function App() {
                   label: c.native || c.full,
                   sub: [c.full, c.showTitle].filter(Boolean).join(" — "),
                   badges: [
-                    ROLE_LABEL[c.role] && [
-                      `role-${c.role.toLowerCase()}`,
-                      ROLE_LABEL[c.role],
-                    ],
+                    ROLE[c.role] && [ROLE[c.role][2], ROLE[c.role][1]],
                     c.score > 0 && ["score", `★ ${c.score}`],
                     c.favourites > 0 && [
-                      "favs",
-                      `♥ ${formatCount(c.favourites)}`,
+                      "kanji",
+                      `♥ ${compactNumber.format(c.favourites)}`,
                     ],
                   ].filter(Boolean),
                 })),

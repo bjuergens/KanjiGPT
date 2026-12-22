@@ -178,7 +178,7 @@ test("media matches show badges, insert into WK note drafts, and sort by criteri
   const writes = [];
   const edge = (native, full, role, favourites) => ({
     role,
-    node: { name: { native, full, alternative: [] }, favourites },
+    node: { name: { native, full }, favourites },
   });
   await mockApis(page, { writes });
   await page.route("https://graphql.anilist.co", (route) => {
@@ -221,7 +221,7 @@ test("media matches show badges, insert into WK note drafts, and sort by criteri
   await expect(matches.getByText("★ 95").first()).toBeVisible();
   await expect(matches.getByText("Anime")).toBeVisible();
   await expect(matches.getByText("Main", { exact: true })).toBeVisible();
-  await expect(matches.getByText("♥ 4.2k")).toBeVisible();
+  await expect(matches.getByText("♥ 4.2K")).toBeVisible();
 
   const charNames = matches
     .locator(".matches-group")

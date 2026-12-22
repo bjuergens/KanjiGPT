@@ -435,24 +435,8 @@ button.secondary {
   color: var(--warn);
 }
 
-.badge.role-main {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.badge.role-supporting {
-  border-color: var(--vocab);
-  color: var(--vocab);
-}
-
-.badge.role-background,
 .badge.media-type {
   color: var(--muted);
-}
-
-.badge.favs {
-  border-color: var(--kanji);
-  color: var(--kanji);
 }
 
 .match-sub {

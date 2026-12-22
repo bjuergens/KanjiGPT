@@ -13,3 +13,7 @@ Read only when reviewing, not when implementing. Flagging is separate from judgi
 
 - Flat root layout, plain JS/JSX (no TypeScript), gitignored `package-lock.json`.
 - Monolithic `app.jsx` and missing storage migrations (tracked in `doc/todo.md`).
+
+## Output
+
+Present obvious suggested changes directly and offer options where the fix is not obvious; estimate the LOC/complexity impact for each and wait for explicit sign-off before editing.
