@@ -5,8 +5,8 @@ Read only when reviewing, not when implementing. Flagging is separate from judgi
 ## Flag
 
 - **Silent fallbacks:** Added defaults instead of failing fast on missing/invalid params.
-- **Added complexity:** Unnecessary abstractions, indirection, or unrequested TypeScript, frameworks, or runtime dependencies (stay lean: plain JS/JSX, Preact, plain CSS).
-- **Clutter / low leanness:** Dead code, redundant wrappers, verbose boilerplate, or unused config.
+- **Added complexity:** Unnecessary abstractions, indirection, inner `try/catch` blocks where letting errors bubble to the top would be fine, or unrequested TypeScript, frameworks, or runtime dependencies (stay lean: plain JS/JSX, Preact, plain CSS).
+- **Clutter / low leanness:** Dead code, redundant wrappers, non-idiomatic/hand-rolled plumbing replacing standard JS/Web APIs, verbose boilerplate, or unused config.
 - **Scope creep:** Changes beyond what was requested.
 
 ## Don't flag
