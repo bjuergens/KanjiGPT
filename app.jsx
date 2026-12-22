@@ -21,6 +21,102 @@ import {
 const NOTE_LIMIT = 450;
 const UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
 
+const ROLE_WEIGHT = { MAIN: 3, SUPPORTING: 2, BACKGROUND: 1 };
+const ROLE_LABEL = {
+  MAIN: "Main",
+  SUPPORTING: "Supporting",
+  BACKGROUND: "Background",
+};
+const MATCH_SORTS = [
+  ["smart", "Smart"],
+  ["score", "Score"],
+  ["length", "Short"],
+  ["role", "Role"],
+  ["favourites", "Favs"],
+  ["recent", "Recent"],
+];
+
+const formatCount = (n) =>
+  n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+
+function formatMatchSnippet(kind, e) {
+  if (kind === "show") {
+    const p = e.native || e.romaji;
+    const s = e.english || (e.native ? e.romaji : "");
+    return s && s !== p ? `${p} (${s})` : p;
+  }
+  if (kind === "character") {
+    const name =
+      e.full && e.native ? `${e.full} (${e.native})` : e.full || e.native;
+    return e.showTitle ? `${name} — ${e.showTitle}` : name;
+  }
+  const t = e.titleJapanese || e.title;
+  return `${e.showTitle} Ep ${e.number}: ${t}${e.title && e.titleJapanese ? ` (${e.title})` : ""}`;
+}
+
+function sortMatchList(items, sortKey, { scoreScale, maxRecent }) {
+  const smart = (x) =>
+    ((x.score || 0) / scoreScale) * 40 +
+    (x.role === "MAIN" ? 30 : x.role === "SUPPORTING" ? 15 : 0) +
+    (x.favourites ? Math.min(15, Math.log10(x.favourites + 1) * 5) : 0) +
+    Math.max(0, 20 - Math.max(0, x.nameLen - 2) * 2) +
+    (maxRecent > 0 && x.recentAt ? (x.recentAt / maxRecent) * 5 : 0);
+
+  const by = {
+    score: (a, b) => (b.score || 0) - (a.score || 0) || a.nameLen - b.nameLen,
+    length: (a, b) => a.nameLen - b.nameLen || (b.score || 0) - (a.score || 0),
+    role: (a, b) =>
+      (ROLE_WEIGHT[b.role] || 0) - (ROLE_WEIGHT[a.role] || 0) ||
+      (b.favourites || 0) - (a.favourites || 0) ||
+      (b.score || 0) - (a.score || 0),
+    favourites: (a, b) =>
+      (b.favourites || 0) - (a.favourites || 0) ||
+      (b.score || 0) - (a.score || 0),
+    recent: (a, b) =>
+      (b.recentAt || 0) - (a.recentAt || 0) || (b.score || 0) - (a.score || 0),
+    smart: (a, b) => smart(b) - smart(a) || a.nameLen - b.nameLen,
+  };
+  return [...items].sort(by[sortKey] || by.smart);
+}
+
+function MatchRow({ label, sub, badges, onInsert }) {
+  return (
+    <li class="match-row">
+      <div class="match-main">
+        <div class="row match-title-row">
+          <span class="match-native">{label}</span>
+          {badges.map(([cls, text]) => (
+            <span key={`${cls}-${text}`} class={`badge ${cls}`}>
+              {text}
+            </span>
+          ))}
+        </div>
+        <span class="match-sub">{sub}</span>
+      </div>
+      <div class="match-actions">
+        <button
+          type="button"
+          class="chip-btn"
+          title="Insert into Meaning note"
+          aria-label={`Insert ${label} into meaning note`}
+          onClick={() => onInsert("meaning")}
+        >
+          +M
+        </button>
+        <button
+          type="button"
+          class="chip-btn"
+          title="Insert into Reading note"
+          aria-label={`Insert ${label} into reading note`}
+          onClick={() => onInsert("reading")}
+        >
+          +R
+        </button>
+      </div>
+    </li>
+  );
+}
+
 function App() {
   const [settings, setSettings] = useState(() => loadSettings());
   const [tab, setTab] = useState("queue");
@@ -29,6 +125,9 @@ function App() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [matchSort, setMatchSort] = useState("smart");
+  const [draftMeaning, setDraftMeaning] = useState("");
+  const [draftReading, setDraftReading] = useState("");
   const [options, setOptions] = useState([]);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [busy, setBusy] = useState("");
@@ -164,13 +263,29 @@ function App() {
     const shows = [];
     const characters = [];
     const episodes = [];
+    let maxScore = 0;
+    let maxRecent = 0;
     for (const m of mediaList) {
+      const score = Number(m.score) || 0;
+      const recentAt = Number(m.recentAt) || 0;
+      if (score > maxScore) maxScore = score;
+      if (recentAt > maxRecent) maxRecent = recentAt;
       const native = m.title?.native || "";
       const romaji = m.title?.romaji || "";
       const english = m.title?.english || "";
       const showTitle = english || romaji || native;
+      const mediaType = m.type || "";
       if (native.includes(chars)) {
-        shows.push({ mediaId: m.id, native, romaji, english });
+        shows.push({
+          mediaId: m.id,
+          native,
+          romaji,
+          english,
+          score,
+          mediaType,
+          recentAt,
+          nameLen: (native || romaji).length,
+        });
       }
       for (const ch of m.characters || []) {
         if (ch.native?.includes(chars)) {
@@ -178,7 +293,12 @@ function App() {
             mediaId: m.id,
             native: ch.native,
             full: ch.full || "",
+            role: ch.role || "",
+            favourites: Number(ch.favourites) || 0,
+            score,
+            recentAt,
             showTitle,
+            nameLen: (ch.native || ch.full || "").length,
           });
         }
       }
@@ -190,13 +310,22 @@ function App() {
             titleJapanese: ep.titleJapanese,
             titleRomanji: ep.titleRomanji || "",
             title: ep.title || "",
+            score,
+            recentAt,
             showTitle,
+            nameLen: (ep.titleJapanese || ep.title || "").length,
           });
         }
       }
     }
-    return { shows, characters, episodes };
-  }, [selectedItem, mediaList]);
+    const scoreScale = maxScore > 10 ? 100 : maxScore > 5 ? 10 : 5;
+    const ctx = { scoreScale, maxRecent };
+    return {
+      shows: sortMatchList(shows, matchSort, ctx),
+      characters: sortMatchList(characters, matchSort, ctx),
+      episodes: sortMatchList(episodes, matchSort, ctx),
+    };
+  }, [selectedItem, mediaList, matchSort]);
 
   const filteredQueue = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -354,10 +483,98 @@ function App() {
 
   function openItem(item) {
     setSelectedId(item.id);
+    setDraftMeaning(item.studyMaterial?.meaningNote || "");
+    setDraftReading(item.studyMaterial?.readingNote || "");
     setOptions([]);
     setHasGenerated(false);
     setStatus(null);
     setTab("picker");
+  }
+
+  function handleInsertMatch(target, kind, entry) {
+    const snippet = formatMatchSnippet(kind, entry);
+    if (!snippet) return;
+    if (target === "meaning") {
+      setDraftMeaning((prev) =>
+        prev.trim() ? `${prev.trim()}\n${snippet}` : snippet,
+      );
+      setStatus({ kind: "ok", text: "Added to meaning note draft." });
+    } else {
+      setDraftReading((prev) =>
+        prev.trim() ? `${prev.trim()}\n${snippet}` : snippet,
+      );
+      setStatus({ kind: "ok", text: "Added to reading note draft." });
+    }
+  }
+
+  async function persistStudyMaterial(fields, busyKey, label) {
+    if (!selectedItem) return;
+    setBusy(busyKey);
+    setStatus(null);
+    try {
+      const saved = await saveStudyMaterial(
+        settings.wkToken.trim(),
+        selectedItem.id,
+        selectedItem.studyMaterial?.id || null,
+        fields,
+      );
+      let nextMeaning = selectedItem.studyMaterial?.meaningNote || "";
+      let nextReading = selectedItem.studyMaterial?.readingNote || "";
+      const nextQueue = queue.map((item) => {
+        if (item.id !== selectedItem.id) return item;
+        const prevMat = item.studyMaterial || {};
+        nextMeaning =
+          fields.meaningNote !== undefined
+            ? saved.meaningNote
+            : saved.meaningNote || prevMat.meaningNote || "";
+        nextReading =
+          fields.readingNote !== undefined
+            ? saved.readingNote
+            : saved.readingNote || prevMat.readingNote || "";
+        return {
+          ...item,
+          studyMaterial: {
+            id: saved.id,
+            meaningNote: nextMeaning,
+            readingNote: nextReading,
+          },
+        };
+      });
+      setQueue(nextQueue);
+      if (fields.meaningNote !== undefined) setDraftMeaning(nextMeaning);
+      if (fields.readingNote !== undefined) setDraftReading(nextReading);
+      await cacheSet("wk.queue", nextQueue);
+      setStatus({
+        kind: "ok",
+        text: `Saved ${label} for ${selectedItem.characters} to WaniKani.`,
+      });
+    } catch (err) {
+      debugLog("ui", "Save failed", { error: String(err) });
+      setStatus({ kind: "error", text: err.message });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleSaveDrafts() {
+    if (!selectedItem) return;
+    const savedMeaning = (selectedItem.studyMaterial?.meaningNote || "").trim();
+    const savedReading = (selectedItem.studyMaterial?.readingNote || "").trim();
+    const nextMeaning = draftMeaning.trim();
+    const nextReading = draftReading.trim();
+    const fields = {};
+    if (nextMeaning !== savedMeaning) fields.meaningNote = nextMeaning;
+    if (nextReading !== savedReading) fields.readingNote = nextReading;
+    if (fields.meaningNote === undefined && fields.readingNote === undefined) {
+      return;
+    }
+    const label =
+      fields.meaningNote !== undefined && fields.readingNote !== undefined
+        ? "notes"
+        : fields.meaningNote !== undefined
+          ? "meaning note"
+          : "reading note";
+    await persistStudyMaterial(fields, "save-draft", label);
   }
 
   async function handleGenerate() {
@@ -412,52 +629,13 @@ function App() {
       setStatus({ kind: "error", text: "Nothing to save for that field." });
       return;
     }
-
-    setBusy(`save-${opt.id}-${mode}`);
-    setStatus(null);
-    try {
-      const saved = await saveStudyMaterial(
-        settings.wkToken.trim(),
-        selectedItem.id,
-        selectedItem.studyMaterial?.id || null,
-        fields,
-      );
-      const nextQueue = queue.map((item) => {
-        if (item.id !== selectedItem.id) return item;
-        const prevMat = item.studyMaterial || {};
-        return {
-          ...item,
-          studyMaterial: {
-            id: saved.id,
-            meaningNote:
-              fields.meaningNote !== undefined
-                ? saved.meaningNote
-                : saved.meaningNote || prevMat.meaningNote || "",
-            readingNote:
-              fields.readingNote !== undefined
-                ? saved.readingNote
-                : saved.readingNote || prevMat.readingNote || "",
-          },
-        };
-      });
-      setQueue(nextQueue);
-      await cacheSet("wk.queue", nextQueue);
-      const label =
-        mode === "meaning"
-          ? "meaning note"
-          : mode === "reading"
-            ? "reading note"
-            : "mnemonic";
-      setStatus({
-        kind: "ok",
-        text: `Saved ${label} for ${selectedItem.characters} to WaniKani.`,
-      });
-    } catch (err) {
-      debugLog("ui", "Save failed", { error: String(err) });
-      setStatus({ kind: "error", text: err.message });
-    } finally {
-      setBusy("");
-    }
+    const label =
+      mode === "meaning"
+        ? "meaning note"
+        : mode === "reading"
+          ? "reading note"
+          : "mnemonic";
+    await persistStudyMaterial(fields, `save-${opt.id}-${mode}`, label);
   }
 
   async function handleCopyDebugLog() {
@@ -911,22 +1089,84 @@ function App() {
                   .join(", ")}
               </div>
             )}
-            {selectedItem.studyMaterial && (
-              <>
-                <div class="muted">
-                  Current WK meaning note:{" "}
-                  {selectedItem.studyMaterial.meaningNote || "(none)"}
-                </div>
-                <div class="muted">
-                  Current WK reading note:{" "}
-                  {selectedItem.studyMaterial.readingNote || "(none)"}
-                </div>
-              </>
-            )}
+
+            <div class="notes-editor stack">
+              <div class="notes-grid">
+                {[
+                  [
+                    "wk-meaning-note",
+                    "WK Meaning Note",
+                    draftMeaning,
+                    setDraftMeaning,
+                  ],
+                  [
+                    "wk-reading-note",
+                    "WK Reading Note",
+                    draftReading,
+                    setDraftReading,
+                  ],
+                ].map(([id, label, val, setter]) => (
+                  <div key={id} class="field">
+                    <label for={id}>{label}</label>
+                    <textarea
+                      id={id}
+                      class="note-draft"
+                      placeholder={`Add or insert a ${label.slice(3).toLowerCase()}...`}
+                      value={val}
+                      onInput={(e) => setter(e.currentTarget.value)}
+                    />
+                    <div
+                      class={`counter ${val.length > NOTE_LIMIT ? "over" : ""}`}
+                    >
+                      {val.length} / {NOTE_LIMIT}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {(() => {
+                const dirty =
+                  draftMeaning.trim() !==
+                    (selectedItem.studyMaterial?.meaningNote || "").trim() ||
+                  draftReading.trim() !==
+                    (selectedItem.studyMaterial?.readingNote || "").trim();
+                return (
+                  <div class="spread">
+                    <span class="muted">
+                      {dirty
+                        ? "Unsaved changes"
+                        : "Tap +M / +R below to insert a match."}
+                    </span>
+                    <button
+                      type="button"
+                      class={dirty ? "primary" : ""}
+                      disabled={!dirty || busy === "save-draft"}
+                      onClick={handleSaveDrafts}
+                    >
+                      {busy === "save-draft" ? "Saving..." : "Save Notes"}
+                    </button>
+                  </div>
+                );
+              })()}
+            </div>
           </div>
 
           <section class="card stack" aria-label="Media Matches">
-            <h2 class="section-title">Media Matches</h2>
+            <div class="spread">
+              <h2 class="section-title">Media Matches</h2>
+              <fieldset class="sort-pills" aria-label="Sort matches">
+                {MATCH_SORTS.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    class={`pill-btn ${matchSort === key ? "active" : ""}`}
+                    aria-pressed={matchSort === key}
+                    onClick={() => setMatchSort(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </fieldset>
+            </div>
             {!hasSyncedDetails && (
               <p class="muted empty-note">
                 Use &quot;Sync Next 10 Shows&quot; in Settings to load character
@@ -934,82 +1174,86 @@ function App() {
               </p>
             )}
 
-            <div class="matches-group">
-              <h3 class="matches-heading">
-                Shows ({mediaMatches.shows.length})
-              </h3>
-              {mediaMatches.shows.length === 0 ? (
-                <p class="muted empty-note">None in synced library</p>
-              ) : (
-                <ul class="match-list">
-                  {mediaMatches.shows.map((m) => (
-                    <li key={`show-${m.mediaId}`} class="match-row">
-                      <div class="match-main">
-                        <span class="match-native">{m.native || m.romaji}</span>
-                        <span class="match-sub">
-                          {[m.romaji, m.english].filter(Boolean).join(" — ")}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div class="matches-group">
-              <h3 class="matches-heading">
-                Characters ({mediaMatches.characters.length})
-              </h3>
-              {mediaMatches.characters.length === 0 ? (
-                <p class="muted empty-note">None in synced library</p>
-              ) : (
-                <ul class="match-list">
-                  {mediaMatches.characters.map((c, idx) => (
-                    <li key={`char-${c.mediaId}-${idx}`} class="match-row">
-                      <div class="match-main">
-                        <span class="match-native">{c.native || c.full}</span>
-                        <span class="match-sub">
-                          {[c.full, c.showTitle].filter(Boolean).join(" — ")}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div class="matches-group">
-              <h3 class="matches-heading">
-                Episodes ({mediaMatches.episodes.length})
-              </h3>
-              {mediaMatches.episodes.length === 0 ? (
-                <p class="muted empty-note">None in synced library</p>
-              ) : (
-                <ul class="match-list">
-                  {mediaMatches.episodes.map((ep, idx) => (
-                    <li
-                      key={`ep-${ep.mediaId}-${ep.number}-${idx}`}
-                      class="match-row"
-                    >
-                      <div class="match-main">
-                        <span class="match-native">
-                          {ep.titleJapanese || ep.title}
-                        </span>
-                        <span class="match-sub">
-                          {[
-                            `${ep.showTitle} Ep ${ep.number}`,
-                            ep.titleRomanji,
-                            ep.title,
-                          ]
-                            .filter(Boolean)
-                            .join(" — ")}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            {[
+              [
+                "Shows",
+                "show",
+                mediaMatches.shows.map((m) => ({
+                  key: `show-${m.mediaId}`,
+                  item: m,
+                  label: m.native || m.romaji,
+                  sub: [m.romaji, m.english].filter(Boolean).join(" — "),
+                  badges: [
+                    m.mediaType && [
+                      "media-type",
+                      m.mediaType === "MANGA" ? "Manga" : "Anime",
+                    ],
+                    m.score > 0 && ["score", `★ ${m.score}`],
+                  ].filter(Boolean),
+                })),
+              ],
+              [
+                "Characters",
+                "character",
+                mediaMatches.characters.map((c, i) => ({
+                  key: `char-${c.mediaId}-${i}`,
+                  item: c,
+                  label: c.native || c.full,
+                  sub: [c.full, c.showTitle].filter(Boolean).join(" — "),
+                  badges: [
+                    ROLE_LABEL[c.role] && [
+                      `role-${c.role.toLowerCase()}`,
+                      ROLE_LABEL[c.role],
+                    ],
+                    c.score > 0 && ["score", `★ ${c.score}`],
+                    c.favourites > 0 && [
+                      "favs",
+                      `♥ ${formatCount(c.favourites)}`,
+                    ],
+                  ].filter(Boolean),
+                })),
+              ],
+              [
+                "Episodes",
+                "episode",
+                mediaMatches.episodes.map((ep, i) => ({
+                  key: `ep-${ep.mediaId}-${ep.number}-${i}`,
+                  item: ep,
+                  label: ep.titleJapanese || ep.title,
+                  sub: [
+                    `${ep.showTitle} Ep ${ep.number}`,
+                    ep.titleRomanji,
+                    ep.title,
+                  ]
+                    .filter(Boolean)
+                    .join(" — "),
+                  badges: ep.score > 0 ? [["score", `★ ${ep.score}`]] : [],
+                })),
+              ],
+            ].map(([heading, kind, rows]) => (
+              <div key={kind} class="matches-group">
+                <h3 class="matches-heading">
+                  {heading} ({rows.length})
+                </h3>
+                {rows.length === 0 ? (
+                  <p class="muted empty-note">None in synced library</p>
+                ) : (
+                  <ul class="match-list">
+                    {rows.map((r) => (
+                      <MatchRow
+                        key={r.key}
+                        label={r.label}
+                        sub={r.sub}
+                        badges={r.badges}
+                        onInsert={(target) =>
+                          handleInsertMatch(target, kind, r.item)
+                        }
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
           </section>
 
           {hasGenerated && !busy && options.length === 0 && (

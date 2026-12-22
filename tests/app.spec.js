@@ -152,6 +152,110 @@ test("deterministic media matches appear immediately after top-10 sync and reset
   await expect(page.getByText("Synced 0 / 2")).toBeVisible();
 });
 
+test("media matches show badges, insert into WK note drafts, and sort by criteria", async ({
+  page,
+}) => {
+  const writes = [];
+  const edge = (native, full, role, favourites) => ({
+    role,
+    node: { name: { native, full, alternative: [] }, favourites },
+  });
+  await mockApis(page, { writes });
+  await page.route("https://graphql.anilist.co", (route) => {
+    const isChars = route
+      .request()
+      .postDataJSON()
+      ?.query?.includes("characters(");
+    return route.fulfill({
+      json: isChars
+        ? {
+            data: {
+              Page: {
+                media: [
+                  {
+                    id: 101921,
+                    characters: {
+                      edges: [
+                        edge("告", "Shorty", "BACKGROUND", 5),
+                        edge("告人長い名前", "Main Hero", "MAIN", 4200),
+                      ],
+                    },
+                  },
+                  {
+                    id: 30001,
+                    characters: {
+                      edges: [edge("告太", "Chouta", "SUPPORTING", 800)],
+                    },
+                  },
+                ],
+              },
+            },
+          }
+        : ANILIST_LIST_RESPONSE,
+    });
+  });
+
+  await setupAndOpenKanji(page);
+
+  const matches = page.getByRole("region", { name: "Media Matches" });
+  await expect(matches.getByText("★ 95").first()).toBeVisible();
+  await expect(matches.getByText("Anime")).toBeVisible();
+  await expect(matches.getByText("Main", { exact: true })).toBeVisible();
+  await expect(matches.getByText("♥ 4.2k")).toBeVisible();
+
+  const charNames = matches
+    .locator(".matches-group")
+    .nth(1)
+    .locator(".match-native");
+
+  await matches.getByRole("button", { name: "Short" }).click();
+  await expect(charNames).toHaveText(["告", "告太", "告人長い名前"]);
+
+  await matches.getByRole("button", { name: "Role" }).click();
+  await expect(charNames).toHaveText(["告人長い名前", "告太", "告"]);
+
+  await matches.getByRole("button", { name: "Recent" }).click();
+  await expect(charNames.first()).toHaveText("告太");
+
+  await matches.getByRole("button", { name: "Favs" }).click();
+  await expect(charNames).toHaveText(["告人長い名前", "告太", "告"]);
+
+  await matches
+    .getByRole("button", { name: "Insert 告太 into meaning note" })
+    .click();
+  await expect(page.getByLabel("WK Meaning Note")).toHaveValue(
+    "Chouta (告太) — Bear Adventure",
+  );
+  await page.getByRole("button", { name: "Save Notes" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved meaning note" }),
+  ).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.study_material.meaning_note).toBe(
+    "Chouta (告太) — Bear Adventure",
+  );
+  expect("reading_note" in writes[0].payload.study_material).toBe(false);
+
+  await matches
+    .getByRole("button", {
+      name: "Insert かぐや様は告らせたい into reading note",
+    })
+    .first()
+    .click();
+  await expect(page.getByLabel("WK Reading Note")).toHaveValue(
+    "かぐや様は告らせたい (Kaguya-sama: Love is War)",
+  );
+  await page.getByRole("button", { name: "Save Notes" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved reading note" }),
+  ).toBeVisible();
+  expect(writes).toHaveLength(2);
+  expect(writes[1].payload.study_material.reading_note).toBe(
+    "かぐや様は告らせたい (Kaguya-sama: Love is War)",
+  );
+  expect("meaning_note" in writes[1].payload.study_material).toBe(false);
+});
+
 test("partial save omits untouched note and empty LLM response stays blank", async ({
   page,
 }) => {

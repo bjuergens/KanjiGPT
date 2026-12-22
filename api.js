@@ -254,6 +254,14 @@ async function aniListGraphQL(query, variables, label = "POST graphql") {
   return json;
 }
 
+function computeRecentAt(entry) {
+  const c = entry?.completedAt;
+  if (c?.year) {
+    return Math.floor(Date.UTC(c.year, (c.month || 1) - 1, c.day || 1) / 1000);
+  }
+  return Number(entry?.updatedAt) || 0;
+}
+
 export async function fetchAniListMediaList(userName, existingMedia = []) {
   const query = `
     query ($userName: String) {
@@ -261,6 +269,8 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
         lists {
           entries {
             score
+            updatedAt
+            completedAt { year month day }
             media {
               id
               idMal
@@ -275,6 +285,8 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
         lists {
           entries {
             score
+            updatedAt
+            completedAt { year month day }
             media {
               id
               idMal
@@ -302,6 +314,7 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
         const media = entry?.media;
         if (!media || media.id == null) continue;
         const score = Number(entry.score) || 0;
+        const recentAt = computeRecentAt(entry);
         const prev = byId.get(media.id);
         if (prev && prev.score >= score) continue;
         const cached = existingById.get(media.id);
@@ -311,6 +324,7 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
           type: media.type || fallbackType,
           episodes: media.episodes ?? null,
           score,
+          recentAt,
           title: {
             native: media.title?.native || "",
             romaji: media.title?.romaji || "",
@@ -367,8 +381,12 @@ export async function syncMediaBatch(
         media(id_in: $ids) {
           id
           characters(sort: ROLE, perPage: 25) {
-            nodes {
-              name { native full alternative }
+            edges {
+              role
+              node {
+                name { native full alternative }
+                favourites
+              }
             }
           }
         }
@@ -384,12 +402,14 @@ export async function syncMediaBatch(
 
   const charsByMediaId = new Map();
   for (const m of charJson.data?.Page?.media || []) {
-    const chars = (m.characters?.nodes || []).map((node) => ({
-      native: node.name?.native || "",
-      full: node.name?.full || "",
-      alternative: Array.isArray(node.name?.alternative)
-        ? node.name.alternative.filter(Boolean)
+    const chars = (m.characters?.edges || []).map((edge) => ({
+      native: edge.node?.name?.native || "",
+      full: edge.node?.name?.full || "",
+      alternative: Array.isArray(edge.node?.name?.alternative)
+        ? edge.node.name.alternative.filter(Boolean)
         : [],
+      role: edge.role || "",
+      favourites: Number(edge.node?.favourites) || 0,
     }));
     charsByMediaId.set(m.id, chars);
   }
