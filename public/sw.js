@@ -55,7 +55,14 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
-      if (event.request.mode === "navigate") {
+      // Only fall back for this scope's own entry page: nested apps such as
+      // /staging/ share the origin and must not be served this build.
+      const path = new URL(event.request.url).pathname;
+      const scopePath = new URL(self.registration.scope).pathname;
+      if (
+        event.request.mode === "navigate" &&
+        (path === scopePath || path === `${scopePath}index.html`)
+      ) {
         return caches
           .match("./index.html")
           .then((fallback) => fallback || fetch(event.request));

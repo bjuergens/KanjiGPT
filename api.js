@@ -13,6 +13,19 @@ function stripWkMarkup(text) {
     : "";
 }
 
+const MAX_IDS_PER_REQUEST = 200;
+// Assumed WK study-note length that displays cleanly; see doc/todo.md.
+export const NOTE_LIMIT = 420;
+
+function assertMaxIds(ids, label) {
+  if (ids.length > MAX_IDS_PER_REQUEST) {
+    throw new Error(
+      `Too many ${label} (${ids.length} > ${MAX_IDS_PER_REQUEST}); not supported yet`,
+    );
+  }
+  return ids;
+}
+
 function sleep(ms) {
   return ms > 0
     ? new Promise((resolve) => setTimeout(resolve, ms))
@@ -53,6 +66,9 @@ async function wkPaginate(path, token, maxPages = 5) {
     if (Array.isArray(json.data)) items.push(...json.data);
     next = json.pages?.next_url || null;
     pages += 1;
+  }
+  if (next) {
+    throw new Error(`WaniKani ${path}: more than ${maxPages} pages`);
   }
   return items;
 }
@@ -96,7 +112,7 @@ export async function fetchWaniKaniQueue(token) {
   );
 
   const startedIds = [...new Set(assignments.map((a) => a.data.subject_id))];
-  const ids = startedIds.slice(0, 200);
+  const ids = assertMaxIds(startedIds, "started subjects");
   const [subjects, upcomingSubjects] = await Promise.all([
     ids.length ? wkPaginate(`/subjects?ids=${ids.join(",")}`, token, 2) : [],
     wkPaginate(
@@ -113,7 +129,7 @@ export async function fetchWaniKaniQueue(token) {
   ].filter((id) => !knownIds.has(id));
   const compSubjects = compIds.length
     ? await wkPaginate(
-        `/subjects?ids=${compIds.slice(0, 200).join(",")}`,
+        `/subjects?ids=${assertMaxIds(compIds, "component subjects").join(",")}`,
         token,
         2,
       )
@@ -182,53 +198,35 @@ export async function fetchWaniKaniQueue(token) {
   );
 }
 
+// materialId: existing study_material id (PUT), or null to create one (POST).
 export async function saveStudyMaterial(
   token,
   subjectId,
-  { meaningNote, readingNote } = {},
+  materialId,
+  { meaningNote, readingNote },
 ) {
   if (meaningNote === undefined && readingNote === undefined) {
     throw new Error(
       "At least one of meaningNote or readingNote must be provided.",
     );
   }
-
-  const existingRes = await wkRequest(
-    `/study_materials?subject_ids=${subjectId}`,
-    token,
-  );
-  const existingRecord = existingRes.data?.[0] || null;
-  const resolvedId = existingRecord?.id ?? null;
-
-  const studyMaterial = {
-    ...(resolvedId ? {} : { subject_id: subjectId }),
-    ...(meaningNote !== undefined ? { meaning_note: meaningNote } : {}),
-    ...(readingNote !== undefined ? { reading_note: readingNote } : {}),
+  const body = {
+    study_material: {
+      ...(materialId ? {} : { subject_id: subjectId }),
+      ...(meaningNote !== undefined ? { meaning_note: meaningNote } : {}),
+      ...(readingNote !== undefined ? { reading_note: readingNote } : {}),
+    },
   };
-
-  const payload = { study_material: studyMaterial };
-  const json = resolvedId
-    ? await wkRequest(`/study_materials/${resolvedId}`, token, {
+  const json = materialId
+    ? await wkRequest(`/study_materials/${materialId}`, token, {
         method: "PUT",
-        body: payload,
+        body,
       })
-    : await wkRequest("/study_materials", token, {
-        method: "POST",
-        body: payload,
-      });
-
+    : await wkRequest("/study_materials", token, { method: "POST", body });
   return {
     id: json.id,
-    meaningNote:
-      json.data?.meaning_note ??
-      (meaningNote !== undefined
-        ? meaningNote
-        : (existingRecord?.data?.meaning_note ?? "")),
-    readingNote:
-      json.data?.reading_note ??
-      (readingNote !== undefined
-        ? readingNote
-        : (existingRecord?.data?.reading_note ?? "")),
+    meaningNote: json.data.meaning_note || "",
+    readingNote: json.data.reading_note || "",
   };
 }
 
@@ -243,11 +241,15 @@ async function aniListGraphQL(query, variables, label = "POST graphql") {
     status: res.status,
     ms: Math.round(performance.now() - t0),
   });
-  const json = await res.json();
-  if (!res.ok || json.errors?.length) {
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
     throw new Error(
-      `AniList error: ${json.errors?.[0]?.message || res.statusText}`,
+      `AniList ${res.status}: ${text.slice(0, 160) || res.statusText}`,
     );
+  }
+  const json = await res.json();
+  if (json.errors?.length) {
+    throw new Error(`AniList error: ${json.errors[0].message}`);
   }
   return json;
 }
@@ -346,6 +348,9 @@ async function fetchEpisodesForShow(idMal) {
   });
   if (!res.ok) throw new Error(`Tenrai ${res.status}: ${res.statusText}`);
   const json = await res.json();
+  if (json.pagination?.has_next_page) {
+    throw new Error(`Tenrai anime ${idMal}: paginated episodes not supported`);
+  }
   return (json.data || []).map((ep) => ({
     number: ep.mal_id,
     titleJapanese: ep.title_japanese || "",
@@ -403,6 +408,11 @@ export async function syncMediaBatch(
     charsByMediaId.set(m.id, chars);
   }
 
+  const missing = ids.filter((id) => !charsByMediaId.has(id));
+  if (missing.length) {
+    throw new Error(`AniList returned no data for media ${missing.join(", ")}`);
+  }
+
   const episodesByMediaId = new Map();
   let fetchedAnyJikan = false;
 
@@ -425,7 +435,7 @@ export async function syncMediaBatch(
     if (!selectedIds.has(item.id)) return item;
     return {
       ...item,
-      characters: charsByMediaId.get(item.id) ?? item.characters ?? [],
+      characters: charsByMediaId.get(item.id),
       episodesList: episodesByMediaId.has(item.id)
         ? episodesByMediaId.get(item.id)
         : item.episodesList || [],
@@ -507,10 +517,12 @@ export async function generateMnemonics({
   const componentsText =
     item.components.map((c) => `${c.characters} (${c.meaning})`).join(", ") ||
     "none";
-  const wkMeaningMnemonic = stripWkMarkup(item.meaningMnemonic || "");
-  const wkMeaningHint = stripWkMarkup(item.meaningHint || "");
-  const wkReadingMnemonic = stripWkMarkup(item.readingMnemonic || "");
-  const wkReadingHint = stripWkMarkup(item.readingHint || "");
+  const {
+    meaningMnemonic: wkMeaningMnemonic,
+    meaningHint: wkMeaningHint,
+    readingMnemonic: wkReadingMnemonic,
+    readingHint: wkReadingHint,
+  } = item;
   const matchesSummary = formatMediaMatchesForPrompt(mediaMatches);
 
   const mistakeLine =
@@ -539,7 +551,7 @@ export async function generateMnemonics({
     `  BAD example (MUST be null): "With 'にゅうりょく', remember entering with strength."`,
     `  GOOD example: concrete phonetic hook, matched anime/character/episode reference, or personal memory.`,
     `- Telegraph style: skip filler preambles ("Visualize...", "Imagine...", "Think of...", "Remember...", "Connect...", "The sound X can remind you of..."). Jump straight to the image/hook (e.g. "typing vigorously to input data with strength." not "Visualize typing vigorously to input data with strength.").`,
-    `- Plain text only (no markdown/HTML), keep each non-null note short (well under 420 characters) so it fits WaniKani & Smouldering Durtles cleanly.`,
+    `- Plain text only (no markdown/HTML), keep each non-null note short (under ${NOTE_LIMIT} characters) so it fits WaniKani & Smouldering Durtles cleanly.`,
     `Return ONLY valid JSON: {"options":[{"title":"short label","source":"anime|personal|general","reason":"1-line why this beats WK","meaning_note":"... or null","reading_note":"... or null"}]}`,
   ]
     .filter(Boolean)

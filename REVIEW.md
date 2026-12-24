@@ -12,6 +12,7 @@ Read only when reviewing, not when implementing. Flagging is separate from judgi
 ## Don't flag
 
 - Flat root layout, plain JS/JSX (no TypeScript), gitignored `package-lock.json`.
+- CI redeploys the whole Pages site on every push, so `/staging/` shows whichever branch (or `main`) pushed last — intended.
 - Monolithic `app.jsx` and missing storage migrations (tracked in `doc/todo.md`).
 
 ## Output

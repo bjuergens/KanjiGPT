@@ -4,6 +4,7 @@ import {
   fetchAniListMediaList,
   fetchWaniKaniQueue,
   generateMnemonics,
+  NOTE_LIMIT,
   saveStudyMaterial,
   syncMediaBatch,
 } from "./api.js";
@@ -18,7 +19,6 @@ import {
   saveSettings,
 } from "./storage.js";
 
-const NOTE_LIMIT = 450;
 const UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
 
 const ROLE = {
@@ -144,9 +144,7 @@ function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }
 
-  // Shows a toast; null is ignored so legacy "clear status" calls are no-ops.
   function setStatus(status) {
-    if (!status?.text) return;
     toastIdRef.current += 1;
     const id = toastIdRef.current;
     setToasts((prev) => [...prev.slice(-3), { id, ...status }]);
@@ -377,7 +375,6 @@ function App() {
       return;
     }
     setCheckingUpdate(true);
-    setStatus(null);
     try {
       await reg.update();
       if (reg.waiting && navigator.serviceWorker.controller) {
@@ -404,7 +401,6 @@ function App() {
       return;
     }
     setBusy("sync-wk");
-    setStatus(null);
     try {
       const items = await fetchWaniKaniQueue(settings.wkToken.trim());
       setQueue(items);
@@ -424,7 +420,6 @@ function App() {
       return;
     }
     setBusy("sync-al");
-    setStatus(null);
     try {
       const list = await fetchAniListMediaList(
         settings.anilistUser.trim(),
@@ -493,7 +488,6 @@ function App() {
     setDraftReading(item.studyMaterial?.readingNote || "");
     setOptions([]);
     setHasGenerated(false);
-    setStatus(null);
     setTab("picker");
   }
 
@@ -507,38 +501,19 @@ function App() {
   async function persistStudyMaterial(fields, busyKey, label) {
     if (!selectedItem) return;
     setBusy(busyKey);
-    setStatus(null);
     try {
       const saved = await saveStudyMaterial(
         settings.wkToken.trim(),
         selectedItem.id,
+        selectedItem.studyMaterial?.id ?? null,
         fields,
       );
-      let nextMeaning = selectedItem.studyMaterial?.meaningNote || "";
-      let nextReading = selectedItem.studyMaterial?.readingNote || "";
-      const nextQueue = queue.map((item) => {
-        if (item.id !== selectedItem.id) return item;
-        const prevMat = item.studyMaterial || {};
-        nextMeaning =
-          fields.meaningNote !== undefined
-            ? saved.meaningNote
-            : saved.meaningNote || prevMat.meaningNote || "";
-        nextReading =
-          fields.readingNote !== undefined
-            ? saved.readingNote
-            : saved.readingNote || prevMat.readingNote || "";
-        return {
-          ...item,
-          studyMaterial: {
-            id: saved.id,
-            meaningNote: nextMeaning,
-            readingNote: nextReading,
-          },
-        };
-      });
+      const nextQueue = queue.map((item) =>
+        item.id === selectedItem.id ? { ...item, studyMaterial: saved } : item,
+      );
       setQueue(nextQueue);
-      if (fields.meaningNote !== undefined) setDraftMeaning(nextMeaning);
-      if (fields.readingNote !== undefined) setDraftReading(nextReading);
+      if (fields.meaningNote !== undefined) setDraftMeaning(saved.meaningNote);
+      if (fields.readingNote !== undefined) setDraftReading(saved.readingNote);
       await cacheSet("wk.queue", nextQueue);
       setStatus({
         kind: "ok",
@@ -584,7 +559,6 @@ function App() {
       return;
     }
     setBusy("generate");
-    setStatus(null);
     try {
       const generated = await generateMnemonics({
         baseUrl: settings.llmBaseUrl.trim(),

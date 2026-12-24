@@ -34,15 +34,10 @@ export function debugLog(area, message, data) {
 }
 
 export function loadSettings() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw
-      ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
-      : { ...DEFAULT_SETTINGS };
-  } catch (err) {
-    debugLog("storage", "Failed to parse settings", { error: String(err) });
-    return { ...DEFAULT_SETTINGS };
-  }
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  return raw
+    ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
+    : { ...DEFAULT_SETTINGS };
 }
 
 export function saveSettings(settings) {
@@ -81,32 +76,23 @@ function openDb() {
 }
 
 export async function cacheGet(key) {
-  try {
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(key);
-      req.onsuccess = () => resolve(req.result ?? null);
-      req.onerror = () => reject(req.error);
-    });
-  } catch (err) {
-    debugLog("storage", "IndexedDB read failed", { key, error: String(err) });
-    return null;
-  }
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const req = tx.objectStore(STORE_NAME).get(key);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => reject(req.error);
+  });
 }
 
 export async function cacheSet(key, value) {
-  try {
-    const db = await openDb();
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch (err) {
-    debugLog("storage", "IndexedDB write failed", { key, error: String(err) });
-  }
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    tx.objectStore(STORE_NAME).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export function getDebugReport() {
