@@ -6,8 +6,6 @@ import {
   ANILIST_CHARACTERS_RESPONSE,
   ANILIST_LIST_RESPONSE,
   EPISODES_RESPONSE,
-  LLM_EMPTY_RESPONSE,
-  LLM_RESPONSE,
   WK_ASSIGNMENTS,
   WK_COMPONENTS,
   WK_REVIEW_STATS,
@@ -62,10 +60,7 @@ test.afterEach(async ({ page }, testInfo) => {
   }
 });
 
-async function mockApis(
-  page,
-  { writes = [], getLlm = () => LLM_RESPONSE } = {},
-) {
+async function mockApis(page, { writes = [] } = {}) {
   const stored = new Map();
 
   await page.route("https://api.wanikani.com/v2/**", (route) => {
@@ -130,10 +125,6 @@ async function mockApis(
   await page.route("https://api.tenrai.org/v1/anime/*/episodes*", (route) =>
     route.fulfill({ json: EPISODES_RESPONSE }),
   );
-
-  await page.route("https://openrouter.ai/api/v1/chat/completions", (route) =>
-    route.fulfill({ json: getLlm() }),
-  );
 }
 
 async function setupAndOpenKanji(page) {
@@ -143,7 +134,6 @@ async function setupAndOpenKanji(page) {
   );
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("WaniKani API v2 Token").fill("wk-token");
-  await page.getByLabel("LLM API Key", { exact: true }).fill("llm-key");
   await page.getByLabel("AniList Username (public profile)").fill("demo-user");
   await page.getByRole("button", { name: /Sync AniList List/ }).click();
   await expect(page.getByText("Synced 0 / 2")).toBeVisible();
@@ -152,7 +142,7 @@ async function setupAndOpenKanji(page) {
 
   await page.getByRole("button", { name: /Queue/ }).click();
   await page.getByRole("button", { name: "Sync WaniKani" }).click();
-  await page.getByRole("button", { name: "Generate" }).first().click();
+  await page.getByRole("button", { name: "Open" }).first().click();
 }
 
 test("deterministic media matches appear immediately after top-10 sync and reset works", async ({
@@ -161,7 +151,8 @@ test("deterministic media matches appear immediately after top-10 sync and reset
   await mockApis(page);
   await setupAndOpenKanji(page);
 
-  const matches = page.getByRole("region", { name: "Media Matches" });
+  const matches = page.getByRole("region", { name: "References" });
+  await expect(matches.getByRole("tab", { name: "Media (3)" })).toBeVisible();
   await expect(matches.getByText("Shows (1)")).toBeVisible();
   await expect(matches.getByText("Characters (1)")).toBeVisible();
   await expect(matches.getByText("Episodes (1)")).toBeVisible();
@@ -217,7 +208,7 @@ test("media matches show badges, insert into WK note drafts, and sort by criteri
 
   await setupAndOpenKanji(page);
 
-  const matches = page.getByRole("region", { name: "Media Matches" });
+  const matches = page.getByRole("region", { name: "References" });
   await expect(matches.getByText("★ 95").first()).toBeVisible();
   await expect(matches.getByText("Anime")).toBeVisible();
   await expect(matches.getByText("Main", { exact: true })).toBeVisible();
@@ -276,29 +267,6 @@ test("media matches show badges, insert into WK note drafts, and sort by criteri
   expect("meaning_note" in writes[1].payload.study_material).toBe(false);
 });
 
-test("partial save omits untouched note and empty LLM response stays blank", async ({
-  page,
-}) => {
-  const writes = [];
-  let llm = LLM_RESPONSE;
-  await mockApis(page, { writes, getLlm: () => llm });
-  await setupAndOpenKanji(page);
-
-  await page.getByRole("button", { name: "Generate Options" }).click();
-  await expect(page.getByText("Kaguya-sama Confession")).toBeVisible();
-  await page.getByRole("button", { name: "Save Meaning" }).first().click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Saved meaning note" }),
-  ).toBeVisible();
-  expect("reading_note" in writes[0].payload.study_material).toBe(false);
-
-  llm = LLM_EMPTY_RESPONSE;
-  await page.getByRole("button", { name: "Generate Options" }).click();
-  await expect(
-    page.getByText("No additive mnemonic found — left blank."),
-  ).toBeVisible();
-});
-
 test("episode API failure aborts sync and shows error toast", async ({
   page,
 }) => {
@@ -337,11 +305,85 @@ test("upcoming lessons from current and next level appear in queue and filter", 
   await expect(cards).toHaveText(["白", "告白"]);
 });
 
+test("proverbs tab loads gzipped dataset, respects vulg/derog opt-in, and inserts snippets", async ({
+  page,
+}) => {
+  await mockApis(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("WaniKani API v2 Token").fill("wk-token");
+  await expect(page.getByText(/1389 bundled/)).toBeVisible();
+
+  await page.getByRole("button", { name: /Queue/ }).click();
+  await page.getByRole("button", { name: "Sync WaniKani" }).click();
+
+  // Open 白 (has 5 default matches + 2 opt-in derogatory matches)
+  await page
+    .locator("article.card", { hasText: "White" })
+    .getByRole("button", { name: "Open" })
+    .click();
+
+  const refs = page.getByRole("region", { name: "References" });
+  const proverbsTab = refs.getByRole("tab", { name: "Proverbs (5)" });
+  await expect(proverbsTab).toBeVisible();
+  await proverbsTab.click();
+
+  await expect(refs.getByText("Yojijukugo (4)")).toBeVisible();
+  await expect(refs.getByText("Idioms (1)")).toBeVisible();
+  await expect(refs.getByText("顔面蒼白")).toBeVisible();
+  await expect(
+    refs.getByRole("heading", { name: /Vulgar & Derogatory/ }),
+  ).toHaveCount(0);
+  await expect(refs.getByText("白首")).toHaveCount(0);
+
+  // Insert a proverb snippet into WK Meaning Note
+  await refs
+    .getByRole("button", { name: "Insert 顔面蒼白 into meaning note" })
+    .click();
+  await expect(page.getByLabel("WK Meaning Note")).toHaveValue(
+    /^顔面蒼白 \(がんめんそうはく\): /,
+  );
+
+  // Opt in to derogatory entries and verify export/import preserves boolean setting
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Include derogatory expressions (opt-in)").check();
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  await expect(page.getByLabel("Settings Backup / Debug Output")).toHaveValue(
+    /"includeDerogatoryProverbs": true/,
+  );
+  await page.getByRole("button", { name: "Import JSON" }).click();
+  await expect(
+    page.getByLabel("Include derogatory expressions (opt-in)"),
+  ).toBeChecked();
+
+  // Re-open 白: derog entries now appear
+  await page.getByRole("button", { name: /Queue/ }).click();
+  await page
+    .locator("article.card", { hasText: "White" })
+    .getByRole("button", { name: "Open" })
+    .click();
+  await expect(refs.getByRole("tab", { name: "Proverbs (7)" })).toBeVisible();
+  await refs.getByRole("tab", { name: "Proverbs (7)" }).click();
+  await expect(refs.getByText("Vulgar & Derogatory (2)")).toBeVisible();
+  await expect(refs.getByText("白首")).toBeVisible();
+
+  // Multi-kanji vocab 告白 matches constituent kanji (告 / 白) with "via" badges
+  await page.getByRole("button", { name: "Back to Queue" }).click();
+  await page
+    .locator("article.card", { hasText: "Confession" })
+    .getByRole("button", { name: "Open" })
+    .click();
+  await expect(refs.getByRole("tab", { name: "Proverbs (8)" })).toBeVisible();
+  await expect(refs.getByText("宣戦布告")).toBeVisible();
+  await expect(refs.getByText("via 告")).toBeVisible();
+});
+
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".gz": "application/gzip",
 };
 
 async function startDistServer() {
@@ -421,8 +463,11 @@ test("service worker update banner prompts reload and preserves localStorage + I
 
     // Populate localStorage settings and IndexedDB API cache
     await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByText(/1389 bundled/)).toBeVisible();
     await page.getByLabel("WaniKani API v2 Token").fill("wk-persist-token");
-    await page.getByLabel("Personal Context").fill("Keep me across reloads.");
+    await page
+      .getByLabel("AniList Username (public profile)")
+      .fill("persist-user");
     await page.getByRole("button", { name: /Queue/ }).click();
     await page.getByRole("button", { name: "Sync WaniKani" }).click();
     await expect(page.getByText("告", { exact: true })).toBeVisible();
@@ -462,9 +507,9 @@ test("service worker update banner prompts reload and preserves localStorage + I
     await expect(page.getByLabel("WaniKani API v2 Token")).toHaveValue(
       "wk-persist-token",
     );
-    await expect(page.getByLabel("Personal Context")).toHaveValue(
-      "Keep me across reloads.",
-    );
+    await expect(
+      page.getByLabel("AniList Username (public profile)"),
+    ).toHaveValue("persist-user");
   } finally {
     await server.close();
   }

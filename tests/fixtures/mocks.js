@@ -239,35 +239,3 @@ export const EPISODES_RESPONSE = {
     },
   ],
 };
-
-export const LLM_RESPONSE = {
-  choices: [
-    {
-      message: {
-        content: JSON.stringify({
-          options: [
-            {
-              title: "Kaguya-sama Confession",
-              source: "anime",
-              reason:
-                "Uses the user's top-rated matched anime title instead of WK's generic cow story.",
-              meaning_note:
-                "From かぐや様は告らせたい — using your mouth (口) to announce a confession!",
-              reading_note: "Kokurasetai starts with こく (koku).",
-            },
-          ],
-        }),
-      },
-    },
-  ],
-};
-
-export const LLM_EMPTY_RESPONSE = {
-  choices: [
-    {
-      message: {
-        content: JSON.stringify({ options: [] }),
-      },
-    },
-  ],
-};
