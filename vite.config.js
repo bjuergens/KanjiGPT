@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { gzipSync } from "node:zlib";
 import { defineConfig } from "vite";
 
 const PROD_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*;";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:;";
+const PROVERB_SRC = "proverb.jsonl";
+const PROVERB_GZ = "proverb.jsonl.gz";
 
 function listFiles(dir, root = dir) {
   const results = [];
@@ -26,6 +29,15 @@ function kanjigptPwaPlugin() {
     configResolved(config) {
       outDir = config.build.outDir;
     },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url || "").split("?")[0];
+        if (!pathname.endsWith(`/${PROVERB_GZ}`)) return next();
+        const body = gzipSync(readFileSync(PROVERB_SRC), { level: 9 });
+        res.setHeader("Content-Type", "application/gzip");
+        res.end(body);
+      });
+    },
     transformIndexHtml: {
       order: "pre",
       handler(html, ctx) {
@@ -35,6 +47,12 @@ function kanjigptPwaPlugin() {
           `<head>\n    <meta http-equiv="Content-Security-Policy" content="${PROD_CSP}" />`,
         );
       },
+    },
+    writeBundle() {
+      writeFileSync(
+        join(outDir, PROVERB_GZ),
+        gzipSync(readFileSync(PROVERB_SRC), { level: 9 }),
+      );
     },
     closeBundle() {
       const swPath = join(outDir, "sw.js");

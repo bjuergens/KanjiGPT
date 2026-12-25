@@ -5,11 +5,9 @@ const MAX_LOGS = 100;
 
 export const DEFAULT_SETTINGS = {
   wkToken: "",
-  llmBaseUrl: "https://openrouter.ai/api/v1",
-  llmApiKey: "",
-  llmModel: "openai/gpt-4o-mini",
   anilistUser: "",
-  personalContext: "",
+  includeVulgarProverbs: false,
+  includeDerogatoryProverbs: false,
 };
 
 const logs = [];
@@ -55,8 +53,8 @@ export function importSettingsJson(text) {
     throw new Error("Invalid settings JSON");
   }
   const merged = { ...DEFAULT_SETTINGS };
-  for (const key of Object.keys(DEFAULT_SETTINGS)) {
-    if (typeof parsed[key] === "string") merged[key] = parsed[key];
+  for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+    if (typeof parsed[key] === typeof def) merged[key] = parsed[key];
   }
   saveSettings(merged);
   return merged;
@@ -104,11 +102,9 @@ export function getDebugReport() {
       viewport: `${window.innerWidth}x${window.innerHeight}`,
       config: {
         hasWkToken: Boolean(s.wkToken),
-        hasLlmApiKey: Boolean(s.llmApiKey),
-        llmBaseUrl: s.llmBaseUrl,
-        llmModel: s.llmModel,
         anilistUser: s.anilistUser || null,
-        hasPersonalContext: Boolean(s.personalContext),
+        includeVulgarProverbs: Boolean(s.includeVulgarProverbs),
+        includeDerogatoryProverbs: Boolean(s.includeDerogatoryProverbs),
       },
       logs,
     },
