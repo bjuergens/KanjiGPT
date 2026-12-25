@@ -34,6 +34,13 @@ const MATCH_SORTS = [
   ["favourites", "Favs"],
   ["recent", "Recent"],
 ];
+// Per-item picker state. An undefined draft means "unedited": show the saved note.
+const EMPTY_WORK = {
+  draftMeaning: undefined,
+  draftReading: undefined,
+  options: [],
+  hasGenerated: false,
+};
 const compactNumber = new Intl.NumberFormat("en", { notation: "compact" });
 
 function formatMatchSnippet(kind, e) {
@@ -121,10 +128,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [matchSort, setMatchSort] = useState("smart");
-  const [draftMeaning, setDraftMeaning] = useState("");
-  const [draftReading, setDraftReading] = useState("");
-  const [options, setOptions] = useState([]);
-  const [hasGenerated, setHasGenerated] = useState(false);
+  const [workById, setWorkById] = useState({});
   const [busy, setBusy] = useState("");
   const [toasts, setToasts] = useState([]);
   const [importText, setImportText] = useState("");
@@ -244,6 +248,13 @@ function App() {
     [queue, selectedId],
   );
 
+  const savedMeaning = selectedItem?.studyMaterial?.meaningNote || "";
+  const savedReading = selectedItem?.studyMaterial?.readingNote || "";
+  const { options, hasGenerated, ...drafts } =
+    workById[selectedId] ?? EMPTY_WORK;
+  const draftMeaning = drafts.draftMeaning ?? savedMeaning;
+  const draftReading = drafts.draftReading ?? savedReading;
+
   const syncedMediaCount = useMemo(
     () => mediaList.filter((m) => m.syncedAt && !m.stale).length,
     [mediaList],
@@ -339,6 +350,15 @@ function App() {
       );
     });
   }, [queue, filter, search]);
+
+  // Async results must name the item they belong to: the selection may have
+  // changed by the time they arrive.
+  function updateWork(itemId, getPatch) {
+    setWorkById((prev) => {
+      const work = prev[itemId] ?? EMPTY_WORK;
+      return { ...prev, [itemId]: { ...work, ...getPatch(work) } };
+    });
+  }
 
   function updateSetting(key, value) {
     const next = { ...settings, [key]: value };
@@ -484,17 +504,19 @@ function App() {
 
   function openItem(item) {
     setSelectedId(item.id);
-    setDraftMeaning(item.studyMaterial?.meaningNote || "");
-    setDraftReading(item.studyMaterial?.readingNote || "");
-    setOptions([]);
-    setHasGenerated(false);
     setTab("picker");
   }
 
   function handleInsertMatch(target, kind, entry) {
     const snippet = formatMatchSnippet(kind, entry);
-    const setDraft = target === "meaning" ? setDraftMeaning : setDraftReading;
-    setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
+    const [field, saved] =
+      target === "meaning"
+        ? ["draftMeaning", savedMeaning]
+        : ["draftReading", savedReading];
+    updateWork(selectedItem.id, (work) => {
+      const draft = (work[field] ?? saved).trim();
+      return { [field]: draft ? `${draft}\n${snippet}` : snippet };
+    });
     setStatus({ kind: "ok", text: `Added to ${target} note draft.` });
   }
 
@@ -512,8 +534,10 @@ function App() {
         item.id === selectedItem.id ? { ...item, studyMaterial: saved } : item,
       );
       setQueue(nextQueue);
-      if (fields.meaningNote !== undefined) setDraftMeaning(saved.meaningNote);
-      if (fields.readingNote !== undefined) setDraftReading(saved.readingNote);
+      updateWork(selectedItem.id, () => ({
+        ...(fields.meaningNote !== undefined && { draftMeaning: undefined }),
+        ...(fields.readingNote !== undefined && { draftReading: undefined }),
+      }));
       await cacheSet("wk.queue", nextQueue);
       setStatus({
         kind: "ok",
@@ -529,13 +553,11 @@ function App() {
 
   async function handleSaveDrafts() {
     if (!selectedItem) return;
-    const savedMeaning = (selectedItem.studyMaterial?.meaningNote || "").trim();
-    const savedReading = (selectedItem.studyMaterial?.readingNote || "").trim();
     const nextMeaning = draftMeaning.trim();
     const nextReading = draftReading.trim();
     const fields = {};
-    if (nextMeaning !== savedMeaning) fields.meaningNote = nextMeaning;
-    if (nextReading !== savedReading) fields.readingNote = nextReading;
+    if (nextMeaning !== savedMeaning.trim()) fields.meaningNote = nextMeaning;
+    if (nextReading !== savedReading.trim()) fields.readingNote = nextReading;
     if (fields.meaningNote === undefined && fields.readingNote === undefined) {
       return;
     }
@@ -568,8 +590,10 @@ function App() {
         mediaMatches,
         personalContext: settings.personalContext.trim(),
       });
-      setOptions(generated);
-      setHasGenerated(true);
+      updateWork(selectedItem.id, () => ({
+        options: generated,
+        hasGenerated: true,
+      }));
     } catch (err) {
       debugLog("ui", "Generation failed", { error: String(err) });
       setStatus({ kind: "error", text: err.message });
@@ -579,9 +603,11 @@ function App() {
   }
 
   function editOption(id, field, value) {
-    setOptions((prev) =>
-      prev.map((opt) => (opt.id === id ? { ...opt, [field]: value } : opt)),
-    );
+    updateWork(selectedItem.id, (work) => ({
+      options: work.options.map((opt) =>
+        opt.id === id ? { ...opt, [field]: value } : opt,
+      ),
+    }));
   }
 
   async function handleSaveOption(opt, mode = "both") {
@@ -641,11 +667,8 @@ function App() {
   }
 
   const draftDirty =
-    Boolean(selectedItem) &&
-    (draftMeaning.trim() !==
-      (selectedItem.studyMaterial?.meaningNote || "").trim() ||
-      draftReading.trim() !==
-        (selectedItem.studyMaterial?.readingNote || "").trim());
+    draftMeaning.trim() !== savedMeaning.trim() ||
+    draftReading.trim() !== savedReading.trim();
 
   return (
     <main class="shell">
@@ -1074,15 +1097,15 @@ function App() {
                     "wk-meaning-note",
                     "WK Meaning Note",
                     draftMeaning,
-                    setDraftMeaning,
+                    "draftMeaning",
                   ],
                   [
                     "wk-reading-note",
                     "WK Reading Note",
                     draftReading,
-                    setDraftReading,
+                    "draftReading",
                   ],
-                ].map(([id, label, val, setter]) => (
+                ].map(([id, label, val, field]) => (
                   <div key={id} class="field">
                     <label for={id}>{label}</label>
                     <textarea
@@ -1090,7 +1113,10 @@ function App() {
                       class="note-draft"
                       placeholder={`Add or insert a ${label.slice(3).toLowerCase()}...`}
                       value={val}
-                      onInput={(e) => setter(e.currentTarget.value)}
+                      onInput={(e) => {
+                        const { value } = e.currentTarget;
+                        updateWork(selectedItem.id, () => ({ [field]: value }));
+                      }}
                     />
                     <div
                       class={`counter ${val.length > NOTE_LIMIT ? "over" : ""}`}

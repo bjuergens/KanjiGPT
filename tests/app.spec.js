@@ -299,6 +299,56 @@ test("partial save omits untouched note and empty LLM response stays blank", asy
   ).toBeVisible();
 });
 
+test("late results and drafts stay with the item they belong to", async ({
+  page,
+}) => {
+  const writes = [];
+  await mockApis(page, { writes });
+  const llmGate = Promise.withResolvers();
+  await page.route(
+    "https://openrouter.ai/api/v1/chat/completions",
+    async (route) => {
+      await llmGate.promise;
+      await route.fulfill({ json: LLM_RESPONSE });
+    },
+  );
+  await setupAndOpenKanji(page);
+  const openFromQueue = async (index) => {
+    await page.getByRole("button", { name: "Back to Queue" }).click();
+    await page
+      .getByRole("button", { name: "Generate", exact: true })
+      .nth(index)
+      .click();
+  };
+  const meaningNote = page.getByLabel("WK Meaning Note");
+  const option = page.getByText("Kaguya-sama Confession");
+
+  // Generate for 告, then switch to 熊 before the LLM answers
+  await meaningNote.fill("draft for 告");
+  await page.getByRole("button", { name: "Generate Options" }).click();
+  await openFromQueue(1);
+  await expect(page.locator(".jp")).toHaveText("熊");
+  await expect(meaningNote).toHaveValue("");
+  llmGate.resolve();
+  await expect(
+    page.getByRole("button", { name: "Generate Options" }),
+  ).toBeEnabled();
+  await expect(option).toHaveCount(0);
+
+  await openFromQueue(0);
+  await expect(page.locator(".jp")).toHaveText("告");
+  await expect(option).toBeVisible();
+  await expect(meaningNote).toHaveValue("draft for 告");
+
+  await page.getByRole("button", { name: "Save Meaning" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved meaning note for 告" }),
+  ).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload.study_material.subject_id).toBe(1001);
+  await expect(meaningNote).toHaveValue(/^From かぐや様/);
+});
+
 test("episode API failure aborts sync and shows error toast", async ({
   page,
 }) => {
