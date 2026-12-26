@@ -55,8 +55,11 @@ function formatMatchSnippet(kind, e) {
       e.full && e.native ? `${e.full} (${e.native})` : e.full || e.native;
     return e.showTitle ? `${name} — ${e.showTitle}` : name;
   }
-  const t = e.titleJapanese || e.title;
-  return `${e.showTitle} Ep ${e.number}: ${t}${e.title && e.titleJapanese ? ` (${e.title})` : ""}`;
+  if (kind === "episode") {
+    const t = e.titleJapanese || e.title;
+    return `${e.showTitle} Ep ${e.number}: ${t}${e.title && e.titleJapanese ? ` (${e.title})` : ""}`;
+  }
+  throw new Error(`Unknown match kind: ${kind}`);
 }
 
 function sortMatchList(items, sortKey, { scoreScale, maxRecent }) {
@@ -68,7 +71,7 @@ function sortMatchList(items, sortKey, { scoreScale, maxRecent }) {
     Math.max(0, 20 - Math.max(0, x.nameLen - 2) * 2) +
     (maxRecent > 0 ? (x.recentAt / maxRecent) * 5 : 0);
 
-  const by = {
+  const cmp = {
     score: (a, b) => b.score - a.score || a.nameLen - b.nameLen,
     length: (a, b) => a.nameLen - b.nameLen || b.score - a.score,
     role: (a, b) =>
@@ -78,8 +81,9 @@ function sortMatchList(items, sortKey, { scoreScale, maxRecent }) {
     favourites: (a, b) => b.favourites - a.favourites || b.score - a.score,
     recent: (a, b) => b.recentAt - a.recentAt || b.score - a.score,
     smart: (a, b) => smart(b) - smart(a) || a.nameLen - b.nameLen,
-  };
-  return [...items].sort(by[sortKey]);
+  }[sortKey];
+  if (!cmp) throw new Error(`Unknown match sort key: ${sortKey}`);
+  return [...items].sort(cmp);
 }
 
 function MatchRow({ label, sub, badges, onInsert }) {
@@ -532,10 +536,8 @@ function App() {
     }
     setBusy("sync-al-batch");
     try {
-      const { mediaList: nextList, syncedCount } = await syncMediaBatch(
-        mediaList,
-        { batchSize: 10 },
-      );
+      const { mediaList: nextList, syncedCount } =
+        await syncMediaBatch(mediaList);
       if (syncedCount === 0) {
         setStatus({
           kind: "ok",

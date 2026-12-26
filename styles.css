@@ -73,8 +73,7 @@ body {
 
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   font-size: 16px;
   color: inherit;
@@ -281,11 +280,6 @@ a {
   color: var(--ok);
 }
 
-.toast.warn {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
 .toast-close {
   min-height: 28px;
   padding: 0 8px;
@@ -321,11 +315,6 @@ a {
 
 button.secondary {
   background: var(--bg);
-}
-
-.section-title {
-  margin: 0;
-  font-size: 1rem;
 }
 
 .matches-group {

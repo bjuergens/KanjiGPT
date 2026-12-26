@@ -31,8 +31,8 @@ Lean record of how [`proverb.jsonl`](./proverb.jsonl) was built so it can be reg
 1. **Kanji-bearing only** (`kanji.length > 0`).
 2. **Exclude `arch`, `obs`, `rare` at the sense level** (not entry level, so modern idioms with an archaic secondary sense are kept).
 3. **Deduplicated by JMdict `id` in bucket order** (so `vulg`/`derog` idioms stay gated behind opt-in):
-   - **`vulg` (all clean, any-sense):** **163** entries (only the `vulg`-tagged sense glosses are stored; opt-in in UI/LLM).
-   - **`derog` (all clean, primary-sense):** **226** entries (opt-in in UI/LLM).
+   - **`vulg` (all clean, any-sense):** **163** entries (only the `vulg`-tagged sense glosses are stored; opt-in in UI).
+   - **`derog` (all clean, primary-sense):** **226** entries (opt-in in UI).
    - **`yoji` (top 600 of 1,794):** sorted by `common` → `sepTN` match → Jiten rank → JMdict common-kanji frequency → JMdict ID.
    - **`proverb` (top 200 of 935):** sorted by `common` → `sepTN` match → Jiten rank → shorter `t` → JMdict common-kanji frequency → JMdict ID (includes `sepTN`-matched JMdict entries even if tagged `quote`/untagged).
    - **`id` (top 200 of 1,348):** same sort as `proverb`.

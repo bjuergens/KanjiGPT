@@ -85,6 +85,7 @@ export function matchProverbs(
     length: (a, b) =>
       a.t.length - b.t.length || exact(a) - exact(b) || rank(a) - rank(b),
   }[sortKey];
+  if (!cmp) throw new Error(`Unknown proverb sort key: ${sortKey}`);
   matched.sort(cmp);
 
   const out = {
@@ -94,7 +95,17 @@ export function matchProverbs(
     spicy: [],
     total: matched.length,
   };
-  const bucket = { proverb: out.proverbs, yoji: out.yoji, id: out.idioms };
-  for (const m of matched) (bucket[m.k] || out.spicy).push(m);
+  const bucket = {
+    proverb: out.proverbs,
+    yoji: out.yoji,
+    id: out.idioms,
+    vulg: out.spicy,
+    derog: out.spicy,
+  };
+  for (const m of matched) {
+    const target = bucket[m.k];
+    if (!target) throw new Error(`Unknown proverb kind: ${m.k}`);
+    target.push(m);
+  }
   return out;
 }

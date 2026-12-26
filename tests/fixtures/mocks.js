@@ -37,12 +37,6 @@ export const WK_SUBJECTS = {
         meanings: [{ meaning: "Announce" }, { meaning: "Confess" }],
         readings: [{ reading: "こく" }, { reading: "つ" }],
         component_subject_ids: [2001],
-        meaning_mnemonic:
-          "A <radical>cow</radical> with a <radical>mouth</radical> stands up to <kanji>announce</kanji> the news.",
-        meaning_hint: "Picture a loud cow announcing things.",
-        reading_mnemonic:
-          "The cow shouts <reading>こく</reading> like a cuckoo clock.",
-        reading_hint: "Cuckoo sounds like <ja>こく</ja>.",
       },
     },
     {
@@ -54,11 +48,6 @@ export const WK_SUBJECTS = {
         meanings: [{ meaning: "Bear" }],
         readings: [{ reading: "くま" }],
         component_subject_ids: [],
-        meaning_mnemonic:
-          "This <vocabulary>bear</vocabulary> has four little legs.",
-        meaning_hint: "",
-        reading_mnemonic: "A bear named <reading>Kuma</reading>.",
-        reading_hint: "",
       },
     },
   ],
@@ -84,10 +73,6 @@ export const WK_UPCOMING_SUBJECTS = {
         meanings: [{ meaning: "Confession" }],
         readings: [{ reading: "こくはく" }],
         component_subject_ids: [1001],
-        meaning_mnemonic: "Announcing something white and pure.",
-        meaning_hint: "",
-        reading_mnemonic: "Read as こくはく.",
-        reading_hint: "",
       },
     },
     {
@@ -99,10 +84,6 @@ export const WK_UPCOMING_SUBJECTS = {
         meanings: [{ meaning: "White" }],
         readings: [{ reading: "はく" }, { reading: "しろ" }],
         component_subject_ids: [],
-        meaning_mnemonic: "A drop on top of the sun is blindingly white.",
-        meaning_hint: "",
-        reading_mnemonic: "Haku is white.",
-        reading_hint: "",
       },
     },
   ],

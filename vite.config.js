@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { gzipSync } from "node:zlib";
 import { defineConfig } from "vite";
 
+// Keep wildcard https: in connect-src because arbitrary BYOK LLM endpoints are planned to return.
 const PROD_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:;";
 const PROVERB_SRC = "proverb.jsonl";

@@ -130,10 +130,8 @@ export async function fetchWaniKaniQueue(token) {
     [...allPrimary, ...compSubjects].map((s) => [s.id, s]),
   );
 
-  const toQueueItem = (s, { srsStage = 0, isUpcoming = false } = {}) => {
+  const toQueueItem = (s, { isUpcoming = false } = {}) => {
     const stat = isUpcoming ? null : statBySubject.get(s.id);
-    const meaningIncorrect = stat?.meaning_incorrect || 0;
-    const readingIncorrect = stat?.reading_incorrect || 0;
     const percentageCorrect = stat?.percentage_correct ?? 100;
     const isMistake = Boolean(stat);
 
@@ -151,10 +149,7 @@ export async function fetchWaniKaniQueue(token) {
           characters: c.data.characters || c.data.slug,
           meaning: c.data.meanings?.[0]?.meaning || "",
         })),
-      srsStage,
       percentageCorrect,
-      meaningIncorrect,
-      readingIncorrect,
       isMistake,
       isUpcoming,
       studyMaterial: materialBySubject.get(s.id) || null,
@@ -165,7 +160,7 @@ export async function fetchWaniKaniQueue(token) {
   const activeItems = assignments
     .map((a) => {
       const s = subjectById.get(a.data.subject_id);
-      return s ? toQueueItem(s, { srsStage: a.data.srs_stage }) : null;
+      return s ? toQueueItem(s) : null;
     })
     .filter(Boolean);
 
@@ -324,9 +319,7 @@ export async function fetchAniListMediaList(userName, existingMedia = []) {
   collect(json.data?.anime, "ANIME");
   collect(json.data?.manga, "MANGA");
 
-  return [...byId.values()].sort(
-    (a, b) => (b.score ?? 0) - (a.score ?? 0) || a.id - b.id,
-  );
+  return [...byId.values()].sort((a, b) => b.score - a.score || a.id - b.id);
 }
 
 async function fetchEpisodesForShow(idMal) {
@@ -380,7 +373,7 @@ export async function syncMediaBatch(
 
   const charJson = await aniListGraphQL(
     charQuery,
-    { ids, perPage: Math.max(10, selected.length) },
+    { ids, perPage: selected.length },
     "POST characters-batch",
   );
 
@@ -401,7 +394,7 @@ export async function syncMediaBatch(
   }
 
   const episodesByMediaId = new Map();
-  let fetchedAnyJikan = false;
+  let fetchedAnyEpisodes = false;
 
   for (let idx = 0; idx < selected.length; idx += 1) {
     const item = selected[idx];
@@ -409,10 +402,10 @@ export async function syncMediaBatch(
       episodesByMediaId.set(item.id, []);
       continue;
     }
-    if (fetchedAnyJikan) {
+    if (fetchedAnyEpisodes) {
       await sleep(delayMs);
     }
-    fetchedAnyJikan = true;
+    fetchedAnyEpisodes = true;
     episodesByMediaId.set(item.id, await fetchEpisodesForShow(item.idMal));
   }
 
@@ -423,9 +416,7 @@ export async function syncMediaBatch(
     return {
       ...item,
       characters: charsByMediaId.get(item.id),
-      episodesList: episodesByMediaId.has(item.id)
-        ? episodesByMediaId.get(item.id)
-        : item.episodesList || [],
+      episodesList: episodesByMediaId.get(item.id),
       syncedAt: now,
       stale: false,
     };

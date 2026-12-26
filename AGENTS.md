@@ -4,7 +4,7 @@ Backendless BYOK PWA on GitHub Pages for personalized WaniKani mnemonics.
 
 ## Architecture (as-is)
 
-- **Direct browser APIs (`api.js`):** WaniKani API v2, AniList GraphQL, and OpenAI-compatible LLMs.
+- **Direct browser APIs (`api.js`):** WaniKani API v2, AniList GraphQL, and Tenrai episodes API (`api.tenrai.org/v1`).
 - **Storage & PWA (`storage.js`, `public/sw.js`):** `localStorage` holds keys/settings, `IndexedDB` holds caches. `window.__debugLog()` and "Copy Debug Log" redact API keys.
 - **Build & hosting (`vite.config.js`, `.github/workflows/ci.yml`):** Serves from `/` (`main`) and `/staging/` (feature branches) with `base: "./"`. Production builds inject a strict CSP (`script-src 'self'; style-src 'self'`, skipped in `npm run dev`) and stamp `dist/sw.js` with a content hash.
 

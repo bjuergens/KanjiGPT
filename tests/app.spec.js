@@ -73,13 +73,7 @@ async function mockApis(page, { writes = [] } = {}) {
     if (url.pathname.endsWith("/review_statistics"))
       return route.fulfill({ json: WK_REVIEW_STATS });
     if (url.pathname.endsWith("/study_materials") && method === "GET") {
-      const id = Number(url.searchParams.get("subject_ids"));
-      const rec = id ? stored.get(id) : null;
-      return route.fulfill({
-        json: id
-          ? { data: rec ? [rec] : [], pages: { next_url: null } }
-          : WK_STUDY_MATERIALS,
-      });
+      return route.fulfill({ json: WK_STUDY_MATERIALS });
     }
     if (url.pathname.endsWith("/subjects")) {
       if (url.searchParams.get("levels")) {

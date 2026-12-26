@@ -33,9 +33,13 @@ export function debugLog(area, message, data) {
 
 export function loadSettings() {
   const raw = localStorage.getItem(SETTINGS_KEY);
-  return raw
-    ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) }
-    : { ...DEFAULT_SETTINGS };
+  if (!raw) return { ...DEFAULT_SETTINGS };
+  const parsed = JSON.parse(raw);
+  const merged = { ...DEFAULT_SETTINGS };
+  for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+    if (typeof parsed[key] === typeof def) merged[key] = parsed[key];
+  }
+  return merged;
 }
 
 export function saveSettings(settings) {
@@ -54,7 +58,11 @@ export function importSettingsJson(text) {
   }
   const merged = { ...DEFAULT_SETTINGS };
   for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
-    if (typeof parsed[key] === typeof def) merged[key] = parsed[key];
+    if (parsed[key] === undefined) continue;
+    if (typeof parsed[key] !== typeof def) {
+      throw new Error(`Invalid setting "${key}": expected ${typeof def}`);
+    }
+    merged[key] = parsed[key];
   }
   saveSettings(merged);
   return merged;
