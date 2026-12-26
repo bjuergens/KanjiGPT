@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "aitools": {
+      "source": {
+        "source": "github",
+        "repo": "bjuergens/aitools"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "code@aitools": true,
+    "general@aitools": true
+  }
+}
