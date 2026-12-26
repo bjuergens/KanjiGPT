@@ -3,11 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   fetchAniListMediaList,
   fetchWaniKaniQueue,
-  generateMnemonics,
   NOTE_LIMIT,
   saveStudyMaterial,
   syncMediaBatch,
 } from "./api.js";
+import {
+  formatProverbSnippet,
+  loadProverbs,
+  matchProverbs,
+  PROVERB_KIND_META,
+  PROVERB_SORTS,
+} from "./proverbs.js";
 import {
   cacheGet,
   cacheSet,
@@ -20,6 +26,7 @@ import {
 } from "./storage.js";
 
 const UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
+const PROVERB_GROUP_LIMIT = 8;
 
 const ROLE = {
   MAIN: [3, "Main", "upcoming"],
@@ -37,6 +44,7 @@ const MATCH_SORTS = [
 const compactNumber = new Intl.NumberFormat("en", { notation: "compact" });
 
 function formatMatchSnippet(kind, e) {
+  if (kind === "proverb") return formatProverbSnippet(e);
   if (kind === "show") {
     const p = e.native || e.romaji;
     const s = e.english || (e.native ? e.romaji : "");
@@ -112,19 +120,65 @@ function MatchRow({ label, sub, badges, onInsert }) {
   );
 }
 
+function MatchGroup({
+  heading,
+  rows,
+  emptyText,
+  onInsert,
+  limit = Infinity,
+  expanded = false,
+  onToggleExpand,
+}) {
+  const visible = expanded ? rows : rows.slice(0, limit);
+  return (
+    <div class="matches-group">
+      <h3 class="matches-heading">
+        {heading} ({rows.length})
+      </h3>
+      {rows.length === 0 ? (
+        <p class="muted empty-note">{emptyText}</p>
+      ) : (
+        <>
+          <ul class="match-list">
+            {visible.map((r) => (
+              <MatchRow
+                key={r.key}
+                label={r.label}
+                sub={r.sub}
+                badges={r.badges}
+                onInsert={(target) => onInsert(target, r.item)}
+              />
+            ))}
+          </ul>
+          {rows.length > limit && (
+            <div class="row">
+              <button type="button" class="pill-btn" onClick={onToggleExpand}>
+                {expanded ? "Show less" : `Show ${rows.length - limit} more`}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [settings, setSettings] = useState(() => loadSettings());
   const [tab, setTab] = useState("queue");
   const [queue, setQueue] = useState([]);
   const [mediaList, setMediaList] = useState([]);
+  const [proverbs, setProverbs] = useState([]);
+  const [proverbsError, setProverbsError] = useState("");
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [refTab, setRefTab] = useState("media");
   const [matchSort, setMatchSort] = useState("smart");
+  const [proverbSort, setProverbSort] = useState("smart");
+  const [expandedProverbGroups, setExpandedProverbGroups] = useState({});
   const [draftMeaning, setDraftMeaning] = useState("");
   const [draftReading, setDraftReading] = useState("");
-  const [options, setOptions] = useState([]);
-  const [hasGenerated, setHasGenerated] = useState(false);
   const [busy, setBusy] = useState("");
   const [toasts, setToasts] = useState([]);
   const [importText, setImportText] = useState("");
@@ -158,6 +212,17 @@ function App() {
         if (Array.isArray(m)) setMediaList(m);
       },
     );
+
+    loadProverbs()
+      .then((entries) => setProverbs(entries))
+      .catch((err) => {
+        debugLog("proverbs", "Load failed", { error: String(err) });
+        setProverbsError(err.message);
+        setStatus({
+          kind: "error",
+          text: `Proverbs failed to load: ${err.message}`,
+        });
+      });
 
     if (!("serviceWorker" in navigator) || !import.meta.env.PROD) return;
 
@@ -324,6 +389,27 @@ function App() {
     };
   }, [selectedItem, mediaList, matchSort]);
 
+  const mediaTotal =
+    mediaMatches.shows.length +
+    mediaMatches.characters.length +
+    mediaMatches.episodes.length;
+
+  const proverbMatches = useMemo(
+    () =>
+      matchProverbs(proverbs, selectedItem, {
+        includeVulgar: settings.includeVulgarProverbs,
+        includeDerogatory: settings.includeDerogatoryProverbs,
+        sortKey: proverbSort,
+      }),
+    [
+      proverbs,
+      selectedItem,
+      settings.includeVulgarProverbs,
+      settings.includeDerogatoryProverbs,
+      proverbSort,
+    ],
+  );
+
   const filteredQueue = useMemo(() => {
     const q = search.trim().toLowerCase();
     return queue.filter((item) => {
@@ -486,8 +572,7 @@ function App() {
     setSelectedId(item.id);
     setDraftMeaning(item.studyMaterial?.meaningNote || "");
     setDraftReading(item.studyMaterial?.readingNote || "");
-    setOptions([]);
-    setHasGenerated(false);
+    setExpandedProverbGroups({});
     setTab("picker");
   }
 
@@ -498,9 +583,25 @@ function App() {
     setStatus({ kind: "ok", text: `Added to ${target} note draft.` });
   }
 
-  async function persistStudyMaterial(fields, busyKey, label) {
+  async function handleSaveDrafts() {
     if (!selectedItem) return;
-    setBusy(busyKey);
+    const savedMeaning = (selectedItem.studyMaterial?.meaningNote || "").trim();
+    const savedReading = (selectedItem.studyMaterial?.readingNote || "").trim();
+    const nextMeaning = draftMeaning.trim();
+    const nextReading = draftReading.trim();
+    const fields = {};
+    if (nextMeaning !== savedMeaning) fields.meaningNote = nextMeaning;
+    if (nextReading !== savedReading) fields.readingNote = nextReading;
+    if (fields.meaningNote === undefined && fields.readingNote === undefined) {
+      return;
+    }
+    const label =
+      fields.meaningNote !== undefined && fields.readingNote !== undefined
+        ? "notes"
+        : fields.meaningNote !== undefined
+          ? "meaning note"
+          : "reading note";
+    setBusy("save-draft");
     try {
       const saved = await saveStudyMaterial(
         settings.wkToken.trim(),
@@ -525,87 +626,6 @@ function App() {
     } finally {
       setBusy("");
     }
-  }
-
-  async function handleSaveDrafts() {
-    if (!selectedItem) return;
-    const savedMeaning = (selectedItem.studyMaterial?.meaningNote || "").trim();
-    const savedReading = (selectedItem.studyMaterial?.readingNote || "").trim();
-    const nextMeaning = draftMeaning.trim();
-    const nextReading = draftReading.trim();
-    const fields = {};
-    if (nextMeaning !== savedMeaning) fields.meaningNote = nextMeaning;
-    if (nextReading !== savedReading) fields.readingNote = nextReading;
-    if (fields.meaningNote === undefined && fields.readingNote === undefined) {
-      return;
-    }
-    const label =
-      fields.meaningNote !== undefined && fields.readingNote !== undefined
-        ? "notes"
-        : fields.meaningNote !== undefined
-          ? "meaning note"
-          : "reading note";
-    await persistStudyMaterial(fields, "save-draft", label);
-  }
-
-  async function handleGenerate() {
-    if (!selectedItem) return;
-    if (!settings.llmApiKey.trim()) {
-      setStatus({
-        kind: "error",
-        text: "Add your LLM API key in Settings first.",
-      });
-      setTab("settings");
-      return;
-    }
-    setBusy("generate");
-    try {
-      const generated = await generateMnemonics({
-        baseUrl: settings.llmBaseUrl.trim(),
-        apiKey: settings.llmApiKey.trim(),
-        model: settings.llmModel.trim(),
-        item: selectedItem,
-        mediaMatches,
-        personalContext: settings.personalContext.trim(),
-      });
-      setOptions(generated);
-      setHasGenerated(true);
-    } catch (err) {
-      debugLog("ui", "Generation failed", { error: String(err) });
-      setStatus({ kind: "error", text: err.message });
-    } finally {
-      setBusy("");
-    }
-  }
-
-  function editOption(id, field, value) {
-    setOptions((prev) =>
-      prev.map((opt) => (opt.id === id ? { ...opt, [field]: value } : opt)),
-    );
-  }
-
-  async function handleSaveOption(opt, mode = "both") {
-    if (!selectedItem) return;
-    const meaningText = (opt.meaningNote ?? "").trim();
-    const readingText = (opt.readingNote ?? "").trim();
-    const fields = {};
-    if (mode === "meaning" || mode === "both") {
-      if (meaningText) fields.meaningNote = meaningText;
-    }
-    if (mode === "reading" || mode === "both") {
-      if (readingText) fields.readingNote = readingText;
-    }
-    if (fields.meaningNote === undefined && fields.readingNote === undefined) {
-      setStatus({ kind: "error", text: "Nothing to save for that field." });
-      return;
-    }
-    const label =
-      mode === "meaning"
-        ? "meaning note"
-        : mode === "reading"
-          ? "reading note"
-          : "mnemonic";
-    await persistStudyMaterial(fields, `save-${opt.id}-${mode}`, label);
   }
 
   async function handleCopyDebugLog() {
@@ -769,92 +789,6 @@ function App() {
           </div>
 
           <div class="field">
-            <label for="llm-base-url">LLM Base URL (OpenAI-compatible)</label>
-            <input
-              id="llm-base-url"
-              type="url"
-              value={settings.llmBaseUrl}
-              onInput={(e) =>
-                updateSetting("llmBaseUrl", e.currentTarget.value)
-              }
-            />
-          </div>
-
-          <div class="field">
-            <div class="label-row">
-              <label for="llm-key">LLM API Key</label>
-              <button
-                type="button"
-                class={`info-btn ${openHelp === "llm" ? "active" : ""}`}
-                aria-label="How to create an LLM API key"
-                aria-expanded={openHelp === "llm"}
-                onClick={() => setOpenHelp(openHelp === "llm" ? null : "llm")}
-              >
-                i
-              </button>
-            </div>
-            {openHelp === "llm" && (
-              <div class="help-box">
-                <ol>
-                  <li>
-                    Open{" "}
-                    <a
-                      href="https://openrouter.ai/settings/keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      OpenRouter Keys
-                    </a>{" "}
-                    and click <strong>Create API Key</strong> (optionally set a
-                    credit limit).
-                  </li>
-                  <li>
-                    Copy the <code>sk-or-...</code> key and paste it below.
-                  </li>
-                  <li>
-                    Using another provider? Update <strong>LLM Base URL</strong>{" "}
-                    &amp; <strong>Model</strong> (e.g.{" "}
-                    <a
-                      href="https://platform.openai.com/api-keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      OpenAI
-                    </a>{" "}
-                    or{" "}
-                    <a
-                      href="https://aistudio.google.com/apikey"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Google AI Studio
-                    </a>
-                    ).
-                  </li>
-                </ol>
-              </div>
-            )}
-            <input
-              id="llm-key"
-              type="password"
-              autocomplete="off"
-              placeholder="sk-or-..."
-              value={settings.llmApiKey}
-              onInput={(e) => updateSetting("llmApiKey", e.currentTarget.value)}
-            />
-          </div>
-
-          <div class="field">
-            <label for="llm-model">LLM Model</label>
-            <input
-              id="llm-model"
-              type="text"
-              value={settings.llmModel}
-              onInput={(e) => updateSetting("llmModel", e.currentTarget.value)}
-            />
-          </div>
-
-          <div class="field">
             <label for="anilist-user">AniList Username (public profile)</label>
             <div class="row">
               <input
@@ -907,15 +841,60 @@ function App() {
           </div>
 
           <div class="field">
-            <label for="personal-context">Personal Context</label>
-            <textarea
-              id="personal-context"
-              placeholder="e.g. Lived in Bern, love sci-fi and hiking..."
-              value={settings.personalContext}
-              onInput={(e) =>
-                updateSetting("personalContext", e.currentTarget.value)
-              }
-            />
+            <span>Proverbs &amp; Idioms ({proverbs.length} bundled)</span>
+            <label class="check-row">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.includeVulgarProverbs)}
+                onChange={(e) =>
+                  updateSetting(
+                    "includeVulgarProverbs",
+                    e.currentTarget.checked,
+                  )
+                }
+              />
+              <span>Include vulgar expressions (opt-in)</span>
+            </label>
+            <label class="check-row">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.includeDerogatoryProverbs)}
+                onChange={(e) =>
+                  updateSetting(
+                    "includeDerogatoryProverbs",
+                    e.currentTarget.checked,
+                  )
+                }
+              />
+              <span>Include derogatory expressions (opt-in)</span>
+            </label>
+            <span class="muted">
+              Dictionary entries from{" "}
+              <a
+                href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                JMdict (EDRDG)
+              </a>
+              , ranked with{" "}
+              <a
+                href="https://jiten.moe/frequency-dictionaries"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Jiten
+              </a>{" "}
+              (
+              <a
+                href="https://creativecommons.org/licenses/by-sa/4.0/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                CC BY-SA 4.0
+              </a>
+              ).
+            </span>
           </div>
 
           <div class="row">
@@ -1025,7 +1004,7 @@ function App() {
                   )}
                 </div>
                 <button type="button" onClick={() => openItem(item)}>
-                  Generate
+                  Open
                 </button>
               </article>
             ))
@@ -1036,17 +1015,9 @@ function App() {
       {tab === "picker" && selectedItem && (
         <section class="stack" aria-label="Mnemonic Picker">
           <div class="card stack">
-            <div class="spread">
+            <div class="row">
               <button type="button" onClick={() => setTab("queue")}>
                 Back to Queue
-              </button>
-              <button
-                type="button"
-                class="primary"
-                disabled={busy === "generate"}
-                onClick={handleGenerate}
-              >
-                {busy === "generate" ? "Generating..." : "Generate Options"}
               </button>
             </div>
             <div class="row">
@@ -1118,193 +1089,198 @@ function App() {
             </div>
           </div>
 
-          <section class="card stack" aria-label="Media Matches">
+          <section class="card stack" aria-label="References">
             <div class="spread">
-              <h2 class="section-title">Media Matches</h2>
+              <div
+                class="row ref-tabs"
+                role="tablist"
+                aria-label="Reference source"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={refTab === "media"}
+                  class={refTab === "media" ? "active" : ""}
+                  onClick={() => setRefTab("media")}
+                >
+                  Media ({mediaTotal})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={refTab === "proverbs"}
+                  class={refTab === "proverbs" ? "active" : ""}
+                  onClick={() => setRefTab("proverbs")}
+                >
+                  Proverbs ({proverbMatches.total})
+                </button>
+              </div>
               <fieldset class="sort-pills" aria-label="Sort matches">
-                {MATCH_SORTS.map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    class={`pill-btn ${matchSort === key ? "active" : ""}`}
-                    aria-pressed={matchSort === key}
-                    onClick={() => setMatchSort(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
+                {(refTab === "media" ? MATCH_SORTS : PROVERB_SORTS).map(
+                  ([key, label]) => {
+                    const active =
+                      (refTab === "media" ? matchSort : proverbSort) === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        class={`pill-btn ${active ? "active" : ""}`}
+                        aria-pressed={active}
+                        onClick={() =>
+                          refTab === "media"
+                            ? setMatchSort(key)
+                            : setProverbSort(key)
+                        }
+                      >
+                        {label}
+                      </button>
+                    );
+                  },
+                )}
               </fieldset>
             </div>
-            {!hasSyncedDetails && (
-              <p class="muted empty-note">
-                Use &quot;Sync Next 10 Shows&quot; in Settings to load character
-                names and Japanese episode titles.
-              </p>
+
+            {refTab === "media" && (
+              <>
+                {!hasSyncedDetails && (
+                  <p class="muted empty-note">
+                    Use &quot;Sync Next 10 Shows&quot; in Settings to load
+                    character names and Japanese episode titles.
+                  </p>
+                )}
+
+                {[
+                  [
+                    "Shows",
+                    "show",
+                    mediaMatches.shows.map((m) => ({
+                      key: `show-${m.mediaId}`,
+                      item: m,
+                      label: m.native || m.romaji,
+                      sub: [m.romaji, m.english].filter(Boolean).join(" — "),
+                      badges: [
+                        m.mediaType && [
+                          "media-type",
+                          m.mediaType === "MANGA" ? "Manga" : "Anime",
+                        ],
+                        m.score > 0 && ["score", `★ ${m.score}`],
+                      ].filter(Boolean),
+                    })),
+                  ],
+                  [
+                    "Characters",
+                    "character",
+                    mediaMatches.characters.map((c, i) => ({
+                      key: `char-${c.mediaId}-${i}`,
+                      item: c,
+                      label: c.native || c.full,
+                      sub: [c.full, c.showTitle].filter(Boolean).join(" — "),
+                      badges: [
+                        ROLE[c.role] && [ROLE[c.role][2], ROLE[c.role][1]],
+                        c.score > 0 && ["score", `★ ${c.score}`],
+                        c.favourites > 0 && [
+                          "kanji",
+                          `♥ ${compactNumber.format(c.favourites)}`,
+                        ],
+                      ].filter(Boolean),
+                    })),
+                  ],
+                  [
+                    "Episodes",
+                    "episode",
+                    mediaMatches.episodes.map((ep, i) => ({
+                      key: `ep-${ep.mediaId}-${ep.number}-${i}`,
+                      item: ep,
+                      label: ep.titleJapanese || ep.title,
+                      sub: [
+                        `${ep.showTitle} Ep ${ep.number}`,
+                        ep.titleRomanji,
+                        ep.title,
+                      ]
+                        .filter(Boolean)
+                        .join(" — "),
+                      badges: ep.score > 0 ? [["score", `★ ${ep.score}`]] : [],
+                    })),
+                  ],
+                ].map(([heading, kind, rows]) => (
+                  <MatchGroup
+                    key={kind}
+                    heading={heading}
+                    rows={rows}
+                    emptyText="None in synced library"
+                    onInsert={(target, item) =>
+                      handleInsertMatch(target, kind, item)
+                    }
+                  />
+                ))}
+              </>
             )}
 
-            {[
-              [
-                "Shows",
-                "show",
-                mediaMatches.shows.map((m) => ({
-                  key: `show-${m.mediaId}`,
-                  item: m,
-                  label: m.native || m.romaji,
-                  sub: [m.romaji, m.english].filter(Boolean).join(" — "),
-                  badges: [
-                    m.mediaType && [
-                      "media-type",
-                      m.mediaType === "MANGA" ? "Manga" : "Anime",
-                    ],
-                    m.score > 0 && ["score", `★ ${m.score}`],
-                  ].filter(Boolean),
-                })),
-              ],
-              [
-                "Characters",
-                "character",
-                mediaMatches.characters.map((c, i) => ({
-                  key: `char-${c.mediaId}-${i}`,
-                  item: c,
-                  label: c.native || c.full,
-                  sub: [c.full, c.showTitle].filter(Boolean).join(" — "),
-                  badges: [
-                    ROLE[c.role] && [ROLE[c.role][2], ROLE[c.role][1]],
-                    c.score > 0 && ["score", `★ ${c.score}`],
-                    c.favourites > 0 && [
-                      "kanji",
-                      `♥ ${compactNumber.format(c.favourites)}`,
-                    ],
-                  ].filter(Boolean),
-                })),
-              ],
-              [
-                "Episodes",
-                "episode",
-                mediaMatches.episodes.map((ep, i) => ({
-                  key: `ep-${ep.mediaId}-${ep.number}-${i}`,
-                  item: ep,
-                  label: ep.titleJapanese || ep.title,
-                  sub: [
-                    `${ep.showTitle} Ep ${ep.number}`,
-                    ep.titleRomanji,
-                    ep.title,
-                  ]
-                    .filter(Boolean)
-                    .join(" — "),
-                  badges: ep.score > 0 ? [["score", `★ ${ep.score}`]] : [],
-                })),
-              ],
-            ].map(([heading, kind, rows]) => (
-              <div key={kind} class="matches-group">
-                <h3 class="matches-heading">
-                  {heading} ({rows.length})
-                </h3>
-                {rows.length === 0 ? (
-                  <p class="muted empty-note">None in synced library</p>
-                ) : (
-                  <ul class="match-list">
-                    {rows.map((r) => (
-                      <MatchRow
-                        key={r.key}
-                        label={r.label}
-                        sub={r.sub}
-                        badges={r.badges}
-                        onInsert={(target) =>
-                          handleInsertMatch(target, kind, r.item)
-                        }
-                      />
-                    ))}
-                  </ul>
+            {refTab === "proverbs" && (
+              <>
+                {proverbsError && (
+                  <p class="error-note" role="alert">
+                    Failed to load proverbs: {proverbsError}
+                  </p>
                 )}
-              </div>
-            ))}
+
+                {[
+                  ["Proverbs", "proverbs", proverbMatches.proverbs],
+                  ["Yojijukugo", "yoji", proverbMatches.yoji],
+                  ["Idioms", "idioms", proverbMatches.idioms],
+                  ...(settings.includeVulgarProverbs ||
+                  settings.includeDerogatoryProverbs
+                    ? [["Vulgar & Derogatory", "spicy", proverbMatches.spicy]]
+                    : []),
+                ].map(([heading, groupKey, items]) => (
+                  <MatchGroup
+                    key={groupKey}
+                    heading={heading}
+                    emptyText="None in bundled list"
+                    limit={PROVERB_GROUP_LIMIT}
+                    expanded={Boolean(expandedProverbGroups[groupKey])}
+                    onToggleExpand={() =>
+                      setExpandedProverbGroups((prev) => ({
+                        ...prev,
+                        [groupKey]: !prev[groupKey],
+                      }))
+                    }
+                    rows={items.map((e) => ({
+                      key: `proverb-${e.id}`,
+                      item: e,
+                      label: e.t,
+                      sub: [e.r, (e.g || []).join("; ")]
+                        .filter(Boolean)
+                        .join(" — "),
+                      badges: [
+                        PROVERB_KIND_META[e.k],
+                        e.c && ["saved", "Common"],
+                        e.via && ["media-type", `via ${e.via}`],
+                      ].filter(Boolean),
+                    }))}
+                    onInsert={(target, item) =>
+                      handleInsertMatch(target, "proverb", item)
+                    }
+                  />
+                ))}
+
+                <span class="muted">
+                  Source:{" "}
+                  <a
+                    href="https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    JMdict (EDRDG)
+                  </a>{" "}
+                  (CC BY-SA 4.0).
+                  {!settings.includeVulgarProverbs &&
+                    !settings.includeDerogatoryProverbs &&
+                    " Vulgar & derogatory entries are opt-in (Settings)."}
+                </span>
+              </>
+            )}
           </section>
-
-          {hasGenerated && !busy && options.length === 0 && (
-            <article class="card">
-              <p class="muted empty-note">
-                No additive mnemonic found — left blank.
-              </p>
-            </article>
-          )}
-
-          {options.map((opt) => {
-            const meaningText = opt.meaningNote ?? "";
-            const readingText = opt.readingNote ?? "";
-            const hasMeaning = Boolean(meaningText.trim());
-            const hasReading = Boolean(readingText.trim());
-            const isSaving = busy.startsWith(`save-${opt.id}-`);
-            return (
-              <article key={opt.id} class="card stack">
-                <div class="spread">
-                  <strong>{opt.title}</strong>
-                  <span class="badge">{opt.source}</span>
-                </div>
-                {opt.reason && <div class="muted">{opt.reason}</div>}
-                <div class="field">
-                  <label for={`meaning-${opt.id}`}>Meaning Note</label>
-                  <textarea
-                    id={`meaning-${opt.id}`}
-                    placeholder="(left blank)"
-                    value={meaningText}
-                    onInput={(e) =>
-                      editOption(opt.id, "meaningNote", e.currentTarget.value)
-                    }
-                  />
-                  <div
-                    class={`counter ${meaningText.length > NOTE_LIMIT ? "over" : ""}`}
-                  >
-                    {meaningText.length} / {NOTE_LIMIT}
-                  </div>
-                </div>
-                <div class="field">
-                  <label for={`reading-${opt.id}`}>Reading Note</label>
-                  <textarea
-                    id={`reading-${opt.id}`}
-                    placeholder="(left blank)"
-                    value={readingText}
-                    onInput={(e) =>
-                      editOption(opt.id, "readingNote", e.currentTarget.value)
-                    }
-                  />
-                  <div
-                    class={`counter ${readingText.length > NOTE_LIMIT ? "over" : ""}`}
-                  >
-                    {readingText.length} / {NOTE_LIMIT}
-                  </div>
-                </div>
-                <div class="row">
-                  <button
-                    type="button"
-                    disabled={isSaving || !hasMeaning}
-                    onClick={() => handleSaveOption(opt, "meaning")}
-                  >
-                    {busy === `save-${opt.id}-meaning`
-                      ? "Saving..."
-                      : "Save Meaning"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSaving || !hasReading}
-                    onClick={() => handleSaveOption(opt, "reading")}
-                  >
-                    {busy === `save-${opt.id}-reading`
-                      ? "Saving..."
-                      : "Save Reading"}
-                  </button>
-                  <button
-                    type="button"
-                    class="primary"
-                    disabled={isSaving || !hasMeaning || !hasReading}
-                    onClick={() => handleSaveOption(opt, "both")}
-                  >
-                    {busy === `save-${opt.id}-both` ? "Saving..." : "Save Both"}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
         </section>
       )}
       <footer class="build-stamp" title="Build timestamp">

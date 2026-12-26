@@ -458,6 +458,40 @@ button.secondary {
   margin: 0;
 }
 
+.error-note {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.88rem;
+}
+
+.ref-tabs {
+  gap: 6px;
+}
+
+.ref-tabs button {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
 .build-stamp {
   position: fixed;
   right: 10px;
